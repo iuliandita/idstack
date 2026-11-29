@@ -6,7 +6,16 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+### Changed
+
+- The guard holds only destructive or hard-to-reverse actions. `kubectl exec`, `cp`, `apply`, `create`, `patch`,
+  `annotate`, `label`, `rollout`, `helm install` and `upgrade`, `argocd app sync`, the other ArgoCD and Flux writes,
+  and the `gh` and `glab` merge, rerun, and pipeline commands are no longer held. (#125)
+
 ### Fixed
+
+- A `sed` or `awk` command line that only spells `idstack` in a path or argument is no longer held as
+  unreadable. (#125)
 
 - `docs/plan.md`, INSTALL.md, and `src/questions/README.md` now match the code: the Codex guard install drops its
   own entry when the plugin ships the hook, `guard hook` accepts `--json`, and a flagged answer wins over a

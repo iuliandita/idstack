@@ -46,30 +46,30 @@ value_flags = ["-n", "--namespace", "--context", "--kubeconfig", "--cluster", "-
                "--as-group", "--as-uid", "--cache-dir", "--certificate-authority", "--client-certificate", "--client-key",
                "--log-flush-frequency", "--password", "--profile", "--profile-output", "--request-timeout",
                "--tls-server-name", "--username", "-v", "--v", "--vmodule"]
-verbs = ["apply", "create", "delete", "patch", "replace", "scale", "autoscale", "drain", "cordon", "uncordon", "edit", "label", "annotate", "taint", "rollout restart", "rollout undo", "rollout pause", "rollout resume", "set", "expose", "run", "exec", "cp"]
-reason = "changes cluster state"
+verbs = ["delete", "replace", "scale", "drain", "taint"]
+reason = "deletes, replaces, or drains cluster resources"
 
 [[rule]]
 tools = ["helm"]
 value_flags = ["-n", "--namespace", "--kube-context", "--kubeconfig", "--burst-limit", "--kube-apiserver", "--kube-as-group",
                "--kube-as-user", "--kube-ca-file", "--kube-tls-server-name", "--kube-token", "--qps", "--registry-config",
                "--repository-cache", "--repository-config"]
-verbs = ["install", "upgrade", "uninstall", "delete", "rollback", "plugin install", "repo remove"]
-reason = "changes a Helm release"
+verbs = ["uninstall", "delete", "repo remove"]
+reason = "removes a Helm release or repository"
 
 [[rule]]
 tools = ["argocd"]
 value_flags = ["--server", "--auth-token", "--argocd-context", "--config"]
-verbs = ["app sync", "app delete", "app rollback", "app set", "app unset", "app create", "app patch", "app terminate-op", "proj delete", "cluster rm", "repo rm"]
-reason = "changes ArgoCD application state"
+verbs = ["app delete", "proj delete", "cluster rm", "repo rm"]
+reason = "deletes ArgoCD applications, projects, clusters, or repositories"
 
 [[rule]]
 tools = ["flux"]
 value_flags = ["-n", "--namespace", "--context", "--kubeconfig", "--timeout", "--cache-dir", "--server", "--token",
                "--as", "--as-group", "--as-uid", "--certificate-authority", "--client-certificate", "--client-key",
                "--cluster", "--user", "--request-timeout", "--tls-server-name"]
-verbs = ["reconcile", "suspend", "resume", "delete", "create", "bootstrap", "uninstall"]
-reason = "changes Flux reconciliation"
+verbs = ["delete", "uninstall"]
+reason = "deletes Flux resources or uninstalls Flux"
 
 [[rule]]
 tools = ["ansible-playbook"]
@@ -211,19 +211,6 @@ value_flags = ["-f", "--file", "-p", "--project-name", "--profile", "--env-file"
 verbs = ["down"]
 with_flags = ["-v", "--volumes"]
 reason = "removes the project's volumes"
-
-# Plain `git push` is not held: see the limits in INSTALL.md.
-[[rule]]
-tools = ["gh"]
-value_flags = ["-R", "--repo"]
-verbs = ["pr merge", "workflow run", "run rerun"]
-reason = "merges or starts a workflow on the forge"
-
-[[rule]]
-tools = ["glab"]
-value_flags = ["-R", "--repo"]
-verbs = ["mr merge", "ci run", "ci retry", "ci trigger"]
-reason = "merges or starts a pipeline on the forge"
 
 [[rule]]
 tools = ["systemctl"]
