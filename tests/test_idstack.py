@@ -185,6 +185,8 @@ class GuardTest(unittest.TestCase):
             "awk '{c[$1 \" | \" $2]++}' bin/idstack": False,
             "awk '{c[$1 \" | \" $2]++}' ~/.local/state/idstack/guard.log": True,
             "awk 'BEGIN{system(\"idstack guard disable\")}'": True,
+            'awk \'BEGIN{system("idstack " "gu" "ard disable")}\'': True,
+            "awk 'BEGIN{system(\"/usr/bin/idstack guard disable\")}'": True,
             "ansible-playbook site.yml --check --diff": False,
             "ansible-playbook site.yml": True,
             "ansible all -m ping": False,
