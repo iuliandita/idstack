@@ -1843,7 +1843,9 @@ def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0) ->
         return unparsed(cmd, tools)
     hits: list[dict] = []
     launchers = {t for rule in rules if rule.get("launcher") for t in rule["tools"]}
-    named = names_tool(fed_text(segs), tools - set(RUNNER_FLAGS))  # rsync -e names itself
+    # rsync -e names itself; idstack is a rule tool only for its own guard verbs, so a path or argument that
+    # spells it does not make a script runner unreadable (writes to the guard's files are held separately).
+    named = names_tool(fed_text(segs), tools - set(RUNNER_FLAGS) - {"idstack"})
     # A comment is classified too: a wrong guess about where one starts must not hide a command.
     for text in subs + comments:
         hits += classify(text, rules, remote, depth + 1)
