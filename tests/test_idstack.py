@@ -184,6 +184,7 @@ class GuardTest(unittest.TestCase):
             "glab mr merge 12": False,
             "awk '{c[$1 \" | \" $2]++}' bin/idstack": False,
             "awk '{c[$1 \" | \" $2]++}' ~/.local/state/idstack/guard.log": True,
+            "awk 'BEGIN{system(\"idstack guard disable\")}'": True,
             "ansible-playbook site.yml --check --diff": False,
             "ansible-playbook site.yml": True,
             "ansible all -m ping": False,
