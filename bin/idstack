@@ -931,6 +931,7 @@ WRAPPERS = {
     "ionice",
     "watch",
     "unbuffer",
+    "rtk",
     "xargs",
     "parallel",
 }
@@ -1318,6 +1319,8 @@ def strip_wrappers(seg: list[str]) -> list[str]:
                 return []  # only looks the name up
             values = WRAPPER_VALUE_FLAGS.get(name, set())
             i += 1
+            if name == "rtk" and seg[i : i + 1] == ["proxy"]:
+                i += 1  # rtk proxy runs the command unfiltered
             while i < len(seg) and (seg[i].startswith("-") or re.fullmatch(r"[0-9.]+[smhd]?", seg[i])):
                 i += 2 if seg[i] in values else 1
         else:

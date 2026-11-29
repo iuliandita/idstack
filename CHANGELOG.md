@@ -18,6 +18,8 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 - A `sed` or `awk` command line that only spells `idstack` in a path or argument is no longer held as
   unreadable. (#125)
+- `rtk` and `rtk proxy` are looked through like `sudo`, so `rtk proxy grep -rn x ansible` is no longer held
+  because `ansible` is an argument. (#128)
 - `docs/plan.md`, INSTALL.md, and `src/questions/README.md` now match the code: the Codex guard install drops its
   own entry when the plugin ships the hook, `guard hook` accepts `--json`, and a flagged answer wins over a
   threshold tie.
