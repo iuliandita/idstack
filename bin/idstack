@@ -931,6 +931,7 @@ WRAPPERS = {
     "ionice",
     "watch",
     "unbuffer",
+    "rtk",
     "xargs",
     "parallel",
 }
@@ -1318,6 +1319,8 @@ def strip_wrappers(seg: list[str]) -> list[str]:
                 return []  # only looks the name up
             values = WRAPPER_VALUE_FLAGS.get(name, set())
             i += 1
+            if name == "rtk" and seg[i : i + 1] == ["proxy"]:
+                i += 1  # rtk proxy runs the command unfiltered
             while i < len(seg) and (seg[i].startswith("-") or re.fullmatch(r"[0-9.]+[smhd]?", seg[i])):
                 i += 2 if seg[i] in values else 1
         else:
@@ -1831,6 +1834,9 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
     return hits
 
 
+IDSTACK_PATH = re.compile(r"[\w.~/-]*/[\w.~/-]*idstack[\w.~/-]*")
+
+
 def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0) -> list[dict]:
     """Rule hits for a shell command. Text the guard cannot read (too deeply nested, or unparsable and
     naming a rule tool) is a hit."""
@@ -1843,7 +1849,18 @@ def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0) ->
         return unparsed(cmd, tools)
     hits: list[dict] = []
     launchers = {t for rule in rules if rule.get("launcher") for t in rule["tools"]}
-    named = names_tool(fed_text(segs), tools - set(RUNNER_FLAGS))  # rsync -e names itself
+    # rsync -e names itself. A whole shell word that is a path to idstack (bin/idstack) does not name it,
+    # unless a guard verb is also in the text; the same text inside a script or string always does.
+    fed = fed_text(segs)
+    unpathed = fed_text([dict(s, words=[w for w in s["words"] if not IDSTACK_PATH.fullmatch(w)]) for s in segs])
+    named = (
+        names_tool(fed, tools - set(RUNNER_FLAGS) - {"idstack"})
+        or names_tool(unpathed, {"idstack"})
+        or (
+            names_tool(fed, {"idstack"})
+            and re.search(r"\bguard\b.*\b(allow-once|enable|disable|install|uninstall|trust|untrust)\b", fed, re.S)
+        )
+    )
     # A comment is classified too: a wrong guess about where one starts must not hide a command.
     for text in subs + comments:
         hits += classify(text, rules, remote, depth + 1)

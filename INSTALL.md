@@ -135,22 +135,25 @@ heredocs, command substitutions, and commands behind a launcher (`xargs`, `eval`
   `bat` given an option that runs a command. The guard does not rebuild what they will run. An
   argument of a command that only reads data, such as a `grep` pattern, does not count as naming a
   tool, so `grep -rn kubectl docs | awk -F: '{print $1}'` passes and
-  `kubectl get pods -o name | xargs kubectl describe` is held;
+  `kubectl get pods -o name | xargs kubectl describe` is held. `idstack` itself does not count as a named
+  tool here, so a path such as `bin/idstack` does not hold a `sed` or `awk` call;
 - a shell call whose payload carries no command;
 - a tool that needs no verb, such as `ansible-playbook`, behind any command the guard does not know.
 
 A comment is read as well, so one that spells out a state-mutating command is held.
 
-**What the rules cover.** [src/guard/patterns.toml](src/guard/patterns.toml) is the list. Besides
-Terraform and OpenTofu (now also `refresh`, `test`, and `init -migrate-state`), Kubernetes, Helm,
-ArgoCD, Flux, Ansible, Velero, Proxmox, and libvirt, it holds:
+**What the rules cover.** [src/guard/patterns.toml](src/guard/patterns.toml) is the list. It holds
+destructive or hard-to-reverse actions, not routine changes: Terraform and OpenTofu (now also `refresh`,
+`test`, and `init -migrate-state`), Kubernetes (`delete`, `replace`, `scale`, `drain`, `taint`), Helm
+(`uninstall`, `delete`, `repo remove`), ArgoCD and Flux deletes, Ansible runs without `--check`,
+Velero, Proxmox, and libvirt. `kubectl exec`, `apply`, `annotate`, `rollout restart`, `helm upgrade`,
+`argocd app sync`, and the forge merge and rerun commands (`gh pr merge`, `glab mr merge`) are not held;
+leave those to the harness permission flow and to per-environment guards. The guard also holds:
 
 - `aws`, `gcloud`, and `az`: deletes and stops, IAM grants and policy writes, security-group and
   firewall opens, deploys, remote commands (`ssm send-command`, `compute ssh`, `vm run-command`),
   and public-access flags such as `--publicly-accessible`;
 - `pulumi`, `helmfile`, `eksctl`, `gsutil`, `vault` delete and revoke, and `docker compose down -v`;
-- `gh pr merge`, `gh workflow run`, `gh run rerun`, and `glab mr merge`, `glab ci run`, `retry`,
-  and `trigger`;
 - on a remote host only (behind `ssh`): `rm`, `kill`, `dd`, `mkfs`, `service` start and stop,
   `zfs` and `zpool destroy`, `lvremove`, `docker rm`, package removal, and `systemctl` and reboot
   as before. `rsync --delete` is held when its target is a remote host;
@@ -168,7 +171,7 @@ idstack guard trust devbox buildbox       # adds to trusted_hosts in guard.json;
 A remote-only hit is dropped only when every hop it ran behind is listed (`ssh prod ssh devbox rm x` is still held),
 or, for `rsync --delete`, when the remote target is listed. Hosts match by name, case-insensitively, after
 `user@` and `:port` are dropped; there are no globs. Rules for infra tools (`terraform`, `kubectl`, `ansible`,
-cloud CLIs, `gh pr merge`) stay held behind a trusted host, and so does `systemctl -H`, which names no hop. Only the
+cloud CLIs) stay held behind a trusted host, and so does `systemctl -H`, which names no hop. Only the
 operator can edit the list: an agent running `guard trust` or touching `guard.json` is held.
 `guard status` shows it. The match is on the name you type, so an `ssh` alias that your own `~/.ssh/config`
 points at another machine is not seen. An option that redirects the call (`-o HostName=`, `ProxyCommand`,
@@ -407,9 +410,9 @@ older than 4.4, which prints only `ok`, `errors`, and `exit_code`.
 | `idstack guard allow-once` | `allowed`, `ttl`, `cwd` |
 | `idstack guard install`, `uninstall` | `harness`, `path`, `uninstall`, `changed`, `dry_run` and `config` (with `--dry-run`), `plugin_hook` (Codex: the plugin's hook file, or null) |
 
-`idstack guard hook` is the harness hook protocol. It reads and writes the harness's own JSON and
-has no `--json` flag. A usage error (an unknown option or battery) also prints
-`{"ok": false, "errors": [...]}` with `--json` and exits 2.
+`idstack guard hook` is the harness hook protocol. It reads and writes the harness's own JSON; it
+accepts `--json` but still answers in that protocol, not the CLI JSON format. A usage error (an unknown
+option or battery) also prints `{"ok": false, "errors": [...]}` with `--json` and exits 2.
 
 ## Environment and exit codes
 
