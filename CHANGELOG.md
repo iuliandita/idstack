@@ -6,6 +6,8 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-11-29
+
 ### Changed
 
 - The guard holds only destructive or hard-to-reverse actions. `kubectl exec`, `cp`, `apply`, `create`, `patch`,
@@ -16,7 +18,6 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 - A `sed` or `awk` command line that only spells `idstack` in a path or argument is no longer held as
   unreadable. (#125)
-
 - `docs/plan.md`, INSTALL.md, and `src/questions/README.md` now match the code: the Codex guard install drops its
   own entry when the plugin ships the hook, `guard hook` accepts `--json`, and a flagged answer wins over a
   threshold tie.
@@ -358,7 +359,8 @@ playbooks yet.
   Code and Codex CLIs, security scanning, release workflow, issue and PR templates, and Dependabot
   for workflow actions and the pinned CLIs.
 
-[Unreleased]: https://github.com/iuliandita/idstack/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/iuliandita/idstack/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/iuliandita/idstack/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/iuliandita/idstack/compare/v1.1.5...v1.2.0
 [1.1.5]: https://github.com/iuliandita/idstack/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/iuliandita/idstack/compare/v1.1.3...v1.1.4
