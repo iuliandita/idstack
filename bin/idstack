@@ -1831,6 +1831,9 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
     return hits
 
 
+IDSTACK_PATH = re.compile(r"[\w.~/-]*/[\w.~/-]*idstack[\w.~/-]*")
+
+
 def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0) -> list[dict]:
     """Rule hits for a shell command. Text the guard cannot read (too deeply nested, or unparsable and
     naming a rule tool) is a hit."""
@@ -1843,10 +1846,10 @@ def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0) ->
         return unparsed(cmd, tools)
     hits: list[dict] = []
     launchers = {t for rule in rules if rule.get("launcher") for t in rule["tools"]}
-    # rsync -e names itself. A path token such as bin/idstack does not name idstack, unless a guard verb is
-    # also in the text (/usr/bin/idstack guard disable); any other spelling of the name still does.
+    # rsync -e names itself. A whole shell word that is a path to idstack (bin/idstack) does not name it,
+    # unless a guard verb is also in the text; the same text inside a script or string always does.
     fed = fed_text(segs)
-    unpathed = re.sub(r"[^\s'\"=;|&()]*/[^\s'\"=;|&()]*idstack[^\s'\"=;|&()]*", " ", fed)
+    unpathed = fed_text([dict(s, words=[w for w in s["words"] if not IDSTACK_PATH.fullmatch(w)]) for s in segs])
     named = (
         names_tool(fed, tools - set(RUNNER_FLAGS) - {"idstack"})
         or names_tool(unpathed, {"idstack"})
