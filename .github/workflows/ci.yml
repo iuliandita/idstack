@@ -37,7 +37,7 @@ jobs:
       - name: Ruff
         env:
           # renovate: datasource=pypi depName=ruff
-          RUFF_VERSION: "0.17.3"
+          RUFF_VERSION: "0.17.6"
         run: |
           pipx run "ruff==${RUFF_VERSION}" check bin/idstack scripts tests
           pipx run "ruff==${RUFF_VERSION}" format --check bin/idstack scripts tests
