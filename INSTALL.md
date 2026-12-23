@@ -199,9 +199,9 @@ so a commit message or PR body that mentions a destructive command passes. A quo
 data, such as a `grep` pattern, passes too.
 
 The plugin hooks for Claude Code and Codex and the OpenCode plugin start `hooks/guard_hook.py`,
-which runs the CLI. If the CLI cannot be loaded (Python older than 3.11, a damaged checkout), it
-holds every shell command while the mode is `ask` or `guard.json` cannot be read, and does nothing
-otherwise. The entry `guard install --harness codex` writes to `$CODEX_HOME/hooks.json` starts the
+which runs the CLI, or exits at once while the mode is `off`. If the CLI cannot be loaded (Python
+older than 3.11, a damaged checkout), it holds every shell command while the mode is `ask` or
+`guard.json` cannot be read, and does nothing otherwise. The entry `guard install --harness codex` writes to `$CODEX_HOME/hooks.json` starts the
 same file. An entry written by an earlier version calls the CLI directly and has no such fallback:
 run `guard uninstall --harness codex` and install again to replace it.
 

@@ -541,6 +541,22 @@ class ShimTest(HookCase):
         r = subprocess.run([sys.executable, str(SHIM), "guard", "nonsense"], capture_output=True, env=self.env)
         self.assertEqual(r.returncode, 2, "usage errors keep their exit code")
 
+    def test_the_hook_loads_only_what_it_needs(self):
+        stdin = json.dumps(payload("claude", DELETE, str(self.work)))
+        for mode, cli in (("off", False), ("ask", True)):
+            with self.subTest(mode=mode):
+                self.set_mode(mode)
+                r = subprocess.run(
+                    [sys.executable, "-X", "importtime", str(SHIM), "guard", "hook"],
+                    input=stdin,
+                    capture_output=True,
+                    text=True,
+                    env=self.env,
+                )
+                self.assertEqual(bool(r.stdout), cli)
+                self.assertEqual("tomllib" in r.stderr, cli)
+                self.assertNotRegex(r.stderr, r"urllib\.request|concurrent\.futures")
+
     def test_shim_parses_as_old_python(self):
         ast.parse(SHIM.read_text(), feature_version=(3, 7))
 

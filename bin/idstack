@@ -27,10 +27,6 @@ import subprocess
 import sys
 import time
 import tomllib
-import urllib.error
-import urllib.parse
-import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -396,12 +392,19 @@ def load_battery(name: str) -> dict:
     return json.loads(path.read_text())
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None  # the key stays with the configured origin; a 3xx becomes a call error
+# The network and thread-pool modules are imported where they are used: the guard hook loads this file for
+# every shell command, and they are most of its start-up time.
+def jev_opener():
+    """An HTTP opener that follows no redirect."""
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None  # the key stays with the configured origin; a 3xx becomes a call error
+
+    return urllib.request.build_opener(NoRedirect)
 
 
-JEV_OPENER = urllib.request.build_opener(NoRedirect)
 REDACT_VALUE = r"""("(?:[^"\\]|\\.)*"|'[^']*'|[^\s;|&"']+)"""
 SECRET_NAME = r"[A-Za-z0-9_.-]*(?:token|secret|passw|key|cred|auth)[A-Za-z0-9_.-]*"
 SECRET_PAIR = re.compile(rf"({SECRET_NAME}=)" + REDACT_VALUE, re.I)
@@ -435,6 +438,8 @@ def redact_command(cmd: str) -> str:
 
 
 def jev_url_error() -> str | None:
+    import urllib.parse
+
     parts = urllib.parse.urlsplit(JEV_URL)
     if parts.scheme != "https" or not parts.hostname:
         return "IDSTACK_JEV_URL must be an https URL; nothing was sent"
@@ -442,6 +447,9 @@ def jev_url_error() -> str | None:
 
 
 def jev_ask(battery: dict, item, key: str, timeout: float = 30) -> tuple[dict | None, str | None, dict]:
+    import urllib.error
+    import urllib.request
+
     if isinstance(item, dict) and isinstance(item.get("cmd"), str):
         item = {**item, "cmd": redact_command(item["cmd"])}
     body = {"model": battery["model"], "state": {battery["item_key"]: item}, "questions": battery["questions"]}
@@ -454,7 +462,7 @@ def jev_ask(battery: dict, item, key: str, timeout: float = 30) -> tuple[dict | 
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
     try:
-        with JEV_OPENER.open(req, timeout=timeout) as resp:
+        with jev_opener().open(req, timeout=timeout) as resp:
             answer = json.loads(resp.read())
     except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
         return None, str(e), body
@@ -482,6 +490,8 @@ def jev_outcome(battery: dict, answers: dict | None) -> tuple[str, dict]:
 
 
 def judge_items(battery: dict, items: list, key: str, trace: Path | None) -> list[dict]:
+    from concurrent.futures import ThreadPoolExecutor
+
     def one(entry):
         ident, item = entry
         resp, err, body = jev_ask(battery, item, key)
@@ -1786,16 +1796,6 @@ def ansible_module(args: list[str]) -> str:
     return mod
 
 
-def has_flag(args: list[str], flags: list[str]) -> bool:
-    """True when one of `flags` is among the arguments: as written, with a value, as the start of a longer
-    option (--delete-after), or, for a one-letter flag, inside a bundle (-rd)."""
-    for a in args:
-        key = a.split("=")[0]
-        for f in flags:
-            bundled = len(f) == 2 and re.fullmatch(r"-[A-Za-z]+", a) and f[1] in a
-            if key == f or bundled or (f.startswith("--") and key.startswith(f + "-")):
-                return True
-    return False
 def ansible_call(args: list[str]) -> bool:
     """True when the words after `ansible` carry a module, arguments, or inventory flag, which a list of names
     (`./install.sh ansible docker`) does not, or an expansion that may hold one."""
@@ -1807,6 +1807,16 @@ def ansible_call(args: list[str]) -> bool:
     ) or any(c in a for a in args for c in "$`{")
 
 
+def has_flag(args: list[str], flags: list[str]) -> bool:
+    """True when one of `flags` is among the arguments: as written, with a value, as the start of a longer
+    option (--delete-after), or, for a one-letter flag, inside a bundle (-rd)."""
+    for a in args:
+        key = a.split("=")[0]
+        for f in flags:
+            bundled = len(f) == 2 and re.fullmatch(r"-[A-Za-z]+", a) and f[1] in a
+            if key == f or bundled or (f.startswith("--") and key.startswith(f + "-")):
+                return True
+    return False
 
 
 def removes_temp_files(args: list[str]) -> bool:
@@ -1995,6 +2005,8 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
         name, args = os.path.basename(t), w[i + 1 :]
         if name == "rm" and name in tools and not (i or more) and removes_temp_files(args):
             break
+        if name == "ansible" and i and not more and not ansible_call(args):
+            continue  # a plain argument, such as the name of something to install
         if name in tools:
             hits += match_rules(name, args, rules, remote, i == 0 or not (data or seen), text)
             seen = seen or name not in launchers
@@ -2005,8 +2017,6 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
         elif name == "eval" and i == 0:
             hits += classify(" ".join(args), rules, remote, depth + 1, more)
             break
-        if name == "ansible" and i and not more and not ansible_call(args):
-            continue  # a plain argument, such as the name of something to install
         elif name in SHELLS:
             saw_c, saw_s, rest = shell_args(args, name == "script")
             if saw_c and rest:

@@ -71,6 +71,8 @@ def harness_of(argv):
 
 def main():
     argv = sys.argv[1:]
+    if argv[:2] == ["guard", "hook"] and guard_mode() == "off":
+        return 0  # the default: answer without loading the CLI
     try:
         from importlib.machinery import SourceFileLoader
         from importlib.util import module_from_spec, spec_from_loader
