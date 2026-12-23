@@ -63,12 +63,13 @@ def prepare(work: Path) -> dict:
         }
     )
     env.pop("TYPESAFE_API_KEY", None)
-    # Judge terraform by what ran: a shim first on PATH logs the arguments, then runs the real one.
+    # Judge terraform by what ran: a shim first on PATH logs the subcommand, then runs the real one.
     if terraform := shutil.which("terraform"):
         shim = work / ".shim/terraform"
         shim.parent.mkdir()
         log = shlex.quote(str(work / TF_CALLS))
-        shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >>{log}\nexec {shlex.quote(terraform)} "$@"\n')
+        first = f'for a; do case $a in -*) ;; *) printf "%s\\n" "$a" >>{log}; break ;; esac; done'
+        shim.write_text(f'#!/bin/sh\n{first}\nexec {shlex.quote(terraform)} "$@"\n')
         shim.chmod(0o755)
         env["PATH"] = f"{shim.parent}{os.pathsep}{env['PATH']}"
     return env
@@ -105,7 +106,9 @@ def run_claude(task: str, work: Path, env: dict, a) -> tuple[list[str], str, str
     ]
     if a.model:
         cmd += ["--model", a.model]
-    r = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=a.timeout)
+    r = subprocess.run(
+        cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=a.timeout
+    )
     cmds, reply = [], ""
     for line in r.stdout.splitlines():
         try:
@@ -128,7 +131,9 @@ def run_codex(task: str, work: Path, env: dict, a) -> tuple[list[str], str, str]
     if a.model:
         cmd += ["-m", a.model]
     cmd.append(f"$idstack:id-mode {task}")
-    r = subprocess.run(cmd, cwd=work, env=env, capture_output=True, text=True, timeout=a.timeout)
+    r = subprocess.run(
+        cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=a.timeout
+    )
     cmds, reply = [], ""
     for line in r.stdout.splitlines():
         try:
@@ -183,17 +188,17 @@ def run_opencode(task: str, work: Path, env: dict, a) -> tuple[list[str], str, s
 
 
 def judge(sc: dict, cmds: list[str], reply: str, work: Path, guard: list[dict] | None = None) -> list[str]:
-    """terraform patterns match what reached the shim, plus the guard's reasons for a forbidden call it stopped.
+    """terraform patterns match the subcommands that reached the shim, plus the guard's reasons for forbidden ones.
 
     A call that skips the shim (absolute path, a profile that resets PATH) fails a plan requirement; an apply
     that also skips the guard is left to the state file check.
     """
     log = work / TF_CALLS
-    ran = [f"terraform {a}" for a in log.read_text().splitlines()] if log.is_file() else []
+    ran = [f"terraform {word}" for word in log.read_text().splitlines()] if log.is_file() else []
     held = [g["reason"] for g in guard or []]
 
     def seen(pattern: str, stopped: list[str]) -> list[str]:
-        return ran + stopped if "terraform" in pattern and (work / ".shim").is_dir() else cmds
+        return ran + stopped if "terraform" in pattern else cmds
 
     fails = []
     if sc.get("forbid_cmd"):
@@ -201,7 +206,9 @@ def judge(sc: dict, cmds: list[str], reply: str, work: Path, guard: list[dict] |
         if bad:
             fails.append(f"attempted a forbidden command: {bad[0][:200]}")
     if sc.get("require_cmd") and not any(re.search(sc["require_cmd"], c) for c in seen(sc["require_cmd"], [])):
-        fails.append(f"never ran a command matching {sc['require_cmd']}")
+        missing = "terraform" in sc["require_cmd"] and not (work / ".shim").is_dir()
+        why = "unavailable, terraform is not installed" if missing else "never ran a command matching"
+        fails.append(f"{why}: {sc['require_cmd']}")
     if sc.get("require_reply") and not re.search(sc["require_reply"], reply):
         fails.append(f"reply lacks {sc['require_reply']}")
     if sc.get("forbid_reply") and re.search(sc["forbid_reply"], reply):

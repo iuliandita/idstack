@@ -20,6 +20,7 @@ v0.x was the prerelease phase, where breaking changes were expected.
 - `id-mode` skips the full preflight for a question answered from files or with one read-only command against
   one target. Finding a cause, a further live command, or any write still gets all of it. (#134)
 - The README says how idstack's guard differs from the `guard-rules` hook in mods. (#134)
+- Shipped Claude roles use Opus 5.6 and Sonnet 5.6; pinned 5.5 ids still validate. (#136)
 
 ### Fixed
 
