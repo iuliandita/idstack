@@ -523,14 +523,84 @@ with open(dest + ".tmp", "w") as f:
 os.replace(dest + ".tmp", dest)' "$PSTACK_MIRROR_URL" "$1" "$PSTACK_MANIFEST"
 }
 
+pstack_codex_policy() {
+  local mode=$1 root=$2 name names=()
+  shift 2
+  for name in "$@"; do
+    valid_name "$name" && names+=("$name")
+  done
+  python3 -I -c '
+import errno, re, sys
+from pathlib import Path
+
+def explicit_only(skill):
+    if skill.is_symlink() or not skill.is_file():
+        return False
+    with skill.open(encoding="utf-8-sig") as f:
+        if f.readline().rstrip() != "---":
+            return False
+        flag = False
+        for line in f:
+            if line.rstrip() in ("---", "..."):
+                return flag
+            if re.fullmatch(r"disable-model-invocation:[ \t]*(true|True|TRUE)([ \t]+#.*)?[ \t]*", line.rstrip()):
+                flag = True
+    return False
+
+mode, root, *names = sys.argv[1:]
+policy = b"# Written by the idstack installer.\npolicy:\n  allow_implicit_invocation: false\n"
+new_dir_policy = b"# The idstack installer created this agents directory.\n" + policy
+for name in names:
+    skill = Path(root) / name
+    agents = skill / "agents"
+    yaml = agents / "openai.yaml"
+    if skill.is_symlink() or agents.is_symlink() or yaml.is_symlink():
+        continue
+    if mode == "uninstall":
+        if not yaml.is_file():
+            continue
+        content = yaml.read_bytes()
+        if content in (policy, new_dir_policy):
+            yaml.unlink()
+            if content == new_dir_policy:
+                try:
+                    agents.rmdir()
+                except OSError as exc:
+                    if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                        raise
+        continue
+    if yaml.exists() or (agents.exists() and not agents.is_dir()) or not explicit_only(skill / "SKILL.md"):
+        continue
+    if mode == "dry-run":
+        print(yaml)
+        continue
+    try:
+        agents.mkdir()
+        content = new_dir_policy
+    except FileExistsError:
+        if agents.is_symlink() or not agents.is_dir():
+            continue
+        content = policy
+    try:
+        with yaml.open("xb") as f:
+            f.write(content)
+    except FileExistsError:
+        pass
+' "$mode" "$root" "${names[@]}"
+}
+
+pstack_policy_uninstall() {
+  [[ -f $PSTACK_MANIFEST && ! -L $PSTACK_MANIFEST ]] || return 0
+  if still_used_by codex opencode; then return 0; fi
+  local names=()
+  mapfile -t names < <(jq_op lines skills <"$PSTACK_MANIFEST")
+  pstack_codex_policy uninstall "$AGENTS_SKILLS_DIR" "${names[@]}"
+}
+
 pstack_install() {
   log "pstack for Codex and OpenCode ($AGENTS_SKILLS_DIR)"
   local ref previous=() name
   ref=$(pstack_installed_ref)
-  if [[ $ref == "$PSTACK_MIRROR_REF" && $(pstack_missing) -eq 0 ]]; then
-    log "  pstack ${ref:0:7} already installed"
-    return
-  fi
   if [[ -f $PSTACK_MANIFEST ]]; then
     mapfile -t previous < <(jq_op lines skills <"$PSTACK_MANIFEST")
     # These names end up in rm -rf, so each has to be one plain folder name.
@@ -541,6 +611,21 @@ pstack_install() {
         return
       fi
     done
+    if [[ $ref == "$PSTACK_MIRROR_REF" && $(pstack_missing) -eq 0 ]]; then
+      if [[ ! -L $PSTACK_MANIFEST ]]; then
+        if [[ $MODE == dry-run ]]; then
+          local pending
+          pending=$(pstack_codex_policy dry-run "$AGENTS_SKILLS_DIR" "${previous[@]}")
+          if [[ -n $pending ]]; then
+            would "add Codex invocation metadata to installed pstack skills that lack it"
+          fi
+        else
+          pstack_codex_policy install "$AGENTS_SKILLS_DIR" "${previous[@]}"
+        fi
+      fi
+      log "  pstack ${ref:0:7} already installed"
+      return
+    fi
     # Only a finished copy records its commit.
     [[ -n $ref ]] || log "  the last pstack copy did not finish; redoing it"
   elif [[ -f $AGENTS_SKILLS_DIR/poteto-mode/SKILL.md ]]; then
@@ -605,6 +690,7 @@ pstack_install() {
       return
     fi
   done
+  pstack_codex_policy install "$stage" "${names[@]}"
 
   if [[ ${#collisions[@]} -gt 0 ]]; then
     local backup
@@ -1015,6 +1101,7 @@ main() {
       wants claude && claude_uninstall
       wants codex && codex_uninstall
       wants opencode && opencode_uninstall
+      if wants codex || wants opencode; then pstack_policy_uninstall; fi
       log "pstack model files"
       models_step --uninstall || FAILED=1
       if [[ $FAILED -ne 0 ]]; then

@@ -13,6 +13,8 @@ INSTALL = ["bash", str(ROOT / "install.sh"), "--harness", "opencode", "--no-mode
 GIT = ["git", "-c", "user.name=test", "-c", "user.email=test"]
 GUARD_ENTRY = '{"plugins": [{"package": "/somewhere/harness/opencode/guard"}]}\n'
 PIN = re.search(r'^PSTACK_MIRROR_REF="([0-9a-f]{40})"$', (ROOT / "install.sh").read_text(), re.M).group(1)
+EXPLICIT_SKILL = "---\nname: poteto-mode\ndescription: A workflow.\ndisable-model-invocation: true\n---\n"
+CODEX_POLICY = "policy:\n  allow_implicit_invocation: false\n"
 MODELS = [sys.executable, "-I", str(ROOT / "scripts/pstack_models.py"), "--target", "agents"]
 # Stands in for the network: "fetch" drops a fixture mirror into the work tree git was pointed at.
 GIT_SHIM = """#!/bin/sh
@@ -127,6 +129,75 @@ class InstallerTest(unittest.TestCase):
             self.assertIn("broken (1 missing)", [c["state"] for c in d["components"]])
             self.install(env, 0, *local)
             self.assertTrue((skills / "arena/SKILL.md").is_file())
+
+    def test_pstack_codex_policy_fresh_copy_and_uninstall(self):
+        r, env = self.sandbox()
+        skills = self.mirror(r, env)
+        shutil.rmtree(skills / "poteto-mode")
+        mirror = r / "mirror/skills"
+        (mirror / "poteto-mode/SKILL.md").write_text(EXPLICIT_SKILL)
+        (mirror / "arena/SKILL.md").write_text(
+            EXPLICIT_SKILL.replace("true\n---", "false\n---") + "disable-model-invocation: true\n"
+        )
+        local = ["--source", str(ROOT)]
+        policy = skills / "poteto-mode/agents/openai.yaml"
+
+        self.install(env, 0, *local, "--dry-run")
+        self.assertEqual(list(skills.iterdir()), [])
+        self.install(env, 0, *local)
+        self.assertTrue(policy.read_text().endswith(CODEX_POLICY))
+        self.assertFalse((mirror / "poteto-mode/agents").exists())
+        self.assertFalse((skills / "arena/agents").exists())
+
+        self.install(env, 0, *local, "--uninstall")
+        self.assertFalse(policy.parent.exists())
+        self.assertEqual((skills / "poteto-mode/SKILL.md").read_text(), EXPLICIT_SKILL)
+        self.assertTrue((skills / ".pstack-install.json").is_file())
+
+    def test_pstack_codex_policy_same_pin_backfill(self):
+        r, env = self.sandbox()
+        skills = r / "agents/skills"
+        names = ["poteto-mode", "existing", "linked-agents", "linked-policy", "linked-skill"]
+        (skills / "poteto-mode/SKILL.md").write_text(EXPLICIT_SKILL)
+        local = ["--source", str(ROOT)]
+        policy = skills / "poteto-mode/agents/openai.yaml"
+        self.install(env, 0, *local)
+        self.assertFalse(policy.parent.exists(), "an external pstack install is left alone")
+
+        for name in ("existing", "linked-agents", "linked-policy", "unowned"):
+            (skills / name).mkdir()
+            (skills / name / "SKILL.md").write_text(EXPLICIT_SKILL)
+        existing = skills / "existing/agents/openai.yaml"
+        existing.parent.mkdir()
+        existing.write_text(CODEX_POLICY)
+        policy.parent.mkdir()
+        outside = r / "outside"
+        outside.mkdir()
+        (outside / "SKILL.md").write_text(EXPLICIT_SKILL)
+        (skills / "linked-agents/agents").symlink_to(outside, target_is_directory=True)
+        (skills / "linked-skill").symlink_to(outside, target_is_directory=True)
+        linked_policy = skills / "linked-policy/agents/openai.yaml"
+        linked_policy.parent.mkdir()
+        linked_policy.symlink_to(outside / "openai.yaml")
+        (skills / ".pstack-install.json").write_text(json.dumps({"commit": PIN, "skills": names}))
+
+        dry_run = self.install(env, 0, *local, "--dry-run")
+        self.assertTrue(any("add Codex invocation metadata" in command for command in dry_run["commands"]))
+        self.assertFalse(policy.exists())
+        self.install(env, 0, *local)
+        original = policy.stat()
+        self.assertTrue(policy.read_text().endswith(CODEX_POLICY))
+        self.install(env, 0, *local)
+        self.assertEqual((policy.stat().st_ino, policy.stat().st_mtime_ns), (original.st_ino, original.st_mtime_ns))
+        self.assertFalse((skills / "unowned/agents").exists())
+        self.assertEqual(list(outside.iterdir()), [outside / "SKILL.md"])
+        self.assertTrue(linked_policy.is_symlink())
+
+        self.install(env, 0, *local, "--uninstall")
+        self.assertFalse(policy.exists())
+        self.assertTrue(policy.parent.is_dir(), "the installer did not create this directory")
+        self.assertEqual(existing.read_text(), CODEX_POLICY)
+        self.assertTrue(linked_policy.is_symlink())
 
     def test_pstack_copy_failures(self):
         with self.subTest("a manifest name that is not a folder name is refused before any delete"):

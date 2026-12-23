@@ -75,6 +75,12 @@ If `~/.agents/skills/poteto-mode` already exists and there is no manifest, the s
 alone and reports it as installed outside the script. A manifest that lists anything other than a
 plain folder name stops the run before a folder is deleted.
 
+For pstack skills it manages, the installer translates `disable-model-invocation: true` into
+`agents/openai.yaml` when that file is missing, including on reinstall at the same pin. Codex
+omits these skills from its initial prompt list. You can still invoke them by name, such as
+`$poteto-mode`. Uninstall removes the generated metadata once neither Codex nor OpenCode
+uses the idstack install. The pstack skills stay available.
+
 **Codex: idstack.** Adds this repo as the `idstack` marketplace and runs
 `codex plugin add idstack@idstack`. Codex plugins cannot ship subagents, so the script links
 `harness/codex/agents/*.toml` into `~/.codex/agents` and records them in
