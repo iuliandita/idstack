@@ -75,6 +75,12 @@ If `~/.agents/skills/poteto-mode` already exists and there is no manifest, the s
 alone and reports it as installed outside the script. A manifest that lists anything other than a
 plain folder name stops the run before a folder is deleted.
 
+For pstack skills it manages, the installer translates `disable-model-invocation: true` into
+`agents/openai.yaml` when that file is missing, including on reinstall at the same pin. Codex
+omits these skills from its initial prompt list. You can still invoke them by name, such as
+`$poteto-mode`. Uninstall removes the generated metadata once neither Codex nor OpenCode
+uses the idstack install. The pstack skills stay available.
+
 **Codex: idstack.** Adds this repo as the `idstack` marketplace and runs
 `codex plugin add idstack@idstack`. Codex plugins cannot ship subagents, so the script links
 `harness/codex/agents/*.toml` into `~/.codex/agents` and records them in
@@ -228,8 +234,8 @@ on each provider and resolves to the best one this machine can reach, whether yo
 all three harnesses:
 
 ```text
-bug-fix: gpt-6.2-sol high via codex else claude-opus-5-5 high via claudeAgent else opencode-go/deepseek-v4.1-flash high via opencode
-hardest tasks: gpt-6.2-sol high via codex or claude-opus-5-5 high via claudeAgent else opencode-go/deepseek-v4.1-flash high via opencode
+bug-fix: gpt-6.2-sol high via codex else claude-opus-5-6 high via claudeAgent else opencode-go/deepseek-v4.1-flash high via opencode
+hardest tasks: gpt-6.2-sol high via codex or claude-opus-5-6 high via claudeAgent else opencode-go/deepseek-v4.1-flash high via opencode
 ```
 
 A provider is reachable when it is the harness you are in, when T3 Code's `delegate_task` offers it,
@@ -273,8 +279,8 @@ key by key, so one role is enough:
 ```json
 {
   "roles": {
-    "hardest tasks": "claude-opus-5-5 high via claudeAgent else gpt-6.2-sol high via codex",
-    "swarm workers": "opencode-go/deepseek-v4.1-flash high via opencode else claude-sonnet-5-5 medium via claudeAgent"
+    "hardest tasks": "claude-opus-5-6 high via claudeAgent else gpt-6.2-sol high via codex",
+    "swarm workers": "opencode-go/deepseek-v4.1-flash high via opencode else claude-sonnet-5-6 medium via claudeAgent"
   }
 }
 ```

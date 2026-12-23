@@ -545,11 +545,11 @@ class ModelRoutingTest(unittest.TestCase):
     def test_full_install_keeps_home_models(self):
         everything = set(self.PROVIDERS)
         cases = [
-            ("claudeAgent", "hardest tasks", "claude-opus-5-5 high via claudeAgent"),
+            ("claudeAgent", "hardest tasks", "claude-opus-5-6 high via claudeAgent"),
             ("codex", "hardest tasks", "gpt-6.2-sol high via codex"),
             ("opencode", "hardest tasks", "gpt-6.2-sol high via codex"),
             ("claudeAgent", "bug-fix", "gpt-6.2-sol high via codex"),
-            ("opencode", "judgment and prose", "claude-opus-5-5 medium via claudeAgent"),
+            ("opencode", "judgment and prose", "claude-opus-5-6 medium via claudeAgent"),
             ("codex", "how explorer", "opencode-go/deepseek-v4.1-flash high via opencode"),
             ("claudeAgent", "reflect tooling", "claude-haiku-5-5 medium via claudeAgent"),
         ]
@@ -637,6 +637,18 @@ class ModelRoutingTest(unittest.TestCase):
             ):
                 self.assertEqual(pstack_models.validate(roles, t3), want)
 
+    def test_pinned_older_claude_ids_still_validate(self):
+        t3 = json.loads(pstack_models.CONFIG.read_text())["t3"]
+        roles = dict.fromkeys(pstack_models.ROLES, "inherit-parent")
+        roles["bug-fix"] = "claude-opus-5-5 high via claudeAgent or claude-sonnet-5-5 low via claudeAgent"
+        with (
+            mock.patch.object(pstack_models, "codex_catalog", return_value=None),
+            mock.patch.object(pstack_models, "opencode_catalog", return_value=None),
+            mock.patch.object(pstack_models, "antigravity_catalog", return_value=None),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(pstack_models.validate(roles, t3), [])
+
     def test_parse_agy_models_folds_efforts_and_skips_unsuffixed_ids(self):
         out = (
             "Fetching available models...\n"
@@ -663,9 +675,9 @@ class ModelOverrideTest(unittest.TestCase):
 
     def test_override_merges_over_defaults(self):
         with tempfile.TemporaryDirectory() as cfg:
-            r = self.show(cfg, {"roles": {"hardest tasks": "claude-sonnet-5-5 high via claudeAgent"}})
+            r = self.show(cfg, {"roles": {"hardest tasks": "claude-sonnet-5-6 high via claudeAgent"}})
             roles = json.loads(r.stdout)["roles"]
-            self.assertEqual(roles["hardest tasks"], "claude-sonnet-5-5 high via claudeAgent")
+            self.assertEqual(roles["hardest tasks"], "claude-sonnet-5-6 high via claudeAgent")
             self.assertEqual(len(roles), 17, "unchanged roles keep their defaults")
             for bad in ({"rolse": {}}, {"claude": {"roles": {}}}):
                 with self.subTest(bad=bad):
