@@ -12,9 +12,11 @@ disable-model-invocation: true
 
 # id mode
 
-Thin router over pstack's `poteto-mode`. Shared principles, triggers, reply style, and playbook machinery live there; open them from pstack. idstack gates win on conflict with pstack. A repo rule that is stricter wins over idstack. When rules disagree, the strictest one wins.
+Thin router over pstack's `poteto-mode`, which holds the shared principles, triggers, reply style, and playbooks. idstack gates win over pstack, and a stricter repo rule wins over idstack.
 
-**Requires** pstack. Check first with [references/requirements.md](references/requirements.md), which also says how to reach pstack's hidden skills. Missing: stop and tell the user how to install it. In the same check, run `idstack --help` once. When it runs, plan summaries, grant predicates, and Jev decision points go through the `idstack` CLI; the `jq` and manual forms are only for when it does not.
+**Small questions.** For a question or one read-only check, skip the pstack requirement, principles, playbook, todolist, and evidence rules, and open no pstack file. Read [gates.md](references/gates.md), plus [targets.md](references/targets.md) for a live check; the idstack gates below apply. Name the target in the reply. Investigations, audits, and changes get the full preflight, as does a task whose scope expands, before it continues.
+
+**Requires** pstack. Check first with [references/requirements.md](references/requirements.md), which also says how to reach pstack's hidden skills. Missing: stop and tell the user how to install it. Also run `idstack --help` once: when it works, plan summaries, grant predicates, and Jev decision points go through the CLI, not the `jq` or manual forms.
 
 ## Shared machinery (do not restate)
 
@@ -27,7 +29,7 @@ Thin router over pstack's `poteto-mode`. Shared principles, triggers, reply styl
 | Domain knowledge (how Terraform, Kubernetes, Ansible work) | Domain skills, by name, per [references/skill-map.md](references/skill-map.md) |
 | Repo rules | The repo's `AGENTS.md` or `CLAUDE.md`, contributing docs, and CI config |
 
-**Playbook resolution.** A playbook `<name>` resolves to `playbooks/<name>.md` next to this file when it exists. If pstack has a playbook of the same name, the local file is an overlay: read pstack's playbook first, then the overlay. Otherwise use pstack's playbook unchanged.
+**Playbook resolution.** `<name>` is `playbooks/<name>.md` next to this file when it exists; if pstack has one too, the local file is an overlay, read after pstack's. Otherwise use pstack's unchanged.
 
 ## Non-negotiables
 
@@ -48,11 +50,11 @@ Thin router over pstack's `poteto-mode`. Shared principles, triggers, reply styl
 - **Live state over proxies.** A green CI job, "Synced/Healthy", or a merged PR is not proof. Verify the live state against the intended state.
 - **Secrets stay hidden.** Never read Secret values, print them, or pass them on a command line.
 - **One estate per session.** Targets from unrelated estates (a work account and a homelab, two customers) never mix in one session.
-- **Jev only tightens.** When the **jevify** or **typesafe-ai** skill and a `TYPESAFE_API_KEY` are available, a playbook may ask Jev typed questions at its named decision points. An answer can add a stop, a finding, or an ordering. It never approves a write, clears a finding, or proves something is safe or unused. A failed call or an answer between the thresholds counts as the strict outcome. Run a decision point with `idstack judge <battery> <items.json>`; `--example` prints the item shape, and exit 4 means no key. Without Jev, say it was not used.
+- **Jev only tightens.** When the **jevify** or **typesafe-ai** skill and a `TYPESAFE_API_KEY` are available, a playbook may ask Jev typed questions at its named decision points. An answer can add a stop, a finding, or an ordering. It never approves a write, clears a finding, or proves something is safe or unused. A failed call or an answer between the thresholds counts as the strict outcome. Run one with `idstack judge <battery> <items.json>`; `--example` shows the item shape; exit 4 means no key. Without Jev, say it was not used.
 
 ## Catalog
 
-**Change.** Each ends at a gate before anything mutates.
+**Change.** Each gates before anything mutates.
 
 - **iac-change.** A Terraform or OpenTofu change, from edit to verified apply.
 - **gitops-change.** Kubernetes manifests, Helm values or charts, and Kustomize overlays delivered by ArgoCD or Flux.
@@ -89,11 +91,11 @@ Thin router over pstack's `poteto-mode`. Shared principles, triggers, reply styl
 
 **pstack playbooks used unchanged:** `investigation`, `session-pickup`, `multi-phase-plan`, `orchestrate`, `worktree-cleanup`, `eval`, `authoring-a-skill`, and the `figure-it-out` skill.
 
-**Not for infra:** `visual-parity`, `perf-issue` (app performance belongs to a performance skill), `hillclimb`, `trace-forensics`, `prototype` (infra prototypes are a scratch namespace or a throwaway VM, covered inside `upgrade` and `restore-drill`).
+**Not for infra:** `visual-parity`, `perf-issue` (use a performance skill), `hillclimb`, `trace-forensics`, `prototype` (infra prototypes are a scratch namespace or throwaway VM, inside `upgrade` and `restore-drill`).
 
 ## Principles
 
-idstack's four leaves, each at `../principle-<name>/SKILL.md` from this file:
+idstack's four leaves, each at `../principle-<name>/SKILL.md`:
 
 - **Plan Before Apply** (**principle-plan-before-apply**). Any state-mutating command. Its only input is a reviewed artifact from a read-only step.
 - **Pin the Target** (**principle-pin-the-target**). Any command against a live system. Name it, pass it explicitly, check it matches the task.
@@ -106,7 +108,7 @@ pstack leaves the playbooks name most: `make-operations-idempotent`, `prove-it-w
 
 pstack's Subagents section applies, with these deltas.
 
-- Spawn delegates inside a playbook step as `id-agent` (Claude Code: `idstack:id-agent`). On a harness without it, use the default subagent and open the brief with: read this file's absolute path and pstack's `poteto-mode/SKILL.md` before any work.
+- Spawn delegates inside a playbook step as `id-agent` (Claude Code: `idstack:id-agent`). Without it, use the default subagent and open the brief with: read this file's absolute path and pstack's `poteto-mode/SKILL.md` before any work.
 - `plan-reader` summarizes a plan file, rendered diff, or check-mode output. `change-verifier` checks a change landed, from live state. Both are read-only. The verifier is never the agent that made the change.
 - Every delegate that touches a live system gets the pinned target, read-only credentials when they exist, and the read-only command list for its step. A cross-provider worker that cannot get those does read-only analysis of evidence already collected, nothing live.
 - Models come from pstack's model file, by role:
