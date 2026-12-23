@@ -136,15 +136,22 @@ heredocs, command substitutions, and commands behind a launcher (`xargs`, `eval`
   when the shell is told to read standard input (`-`, `/dev/stdin`);
 - a command that runs something its own words do not show, when the command line names a tool the
   rules cover: `xargs` and `parallel` (unless they launch a command that only reads data, such as
-  `grep` or `wc`), `find -exec` and `fd -x`, `env -S`, `sed` and `awk` with anything but a plain
-  print, delete, or substitute script, and `tar`, `rsync`, `sort`, `man`, `rg`, `scp`, `wget`, or
-  `bat` given an option that runs a command. The guard does not rebuild what they will run. An
-  argument of a command that only reads data, such as a `grep` pattern, does not count as naming a
-  tool, so `grep -rn kubectl docs | awk -F: '{print $1}'` passes and
-  `kubectl get pods -o name | xargs kubectl describe` is held. `idstack` itself does not count as a named
-  tool here, so a path such as `bin/idstack` does not hold a `sed` or `awk` call;
+  `grep` or `wc`), `find -exec` and `fd -x`, `env -S`, `sed` with anything but a plain print, delete,
+  or substitute script, `awk` with `system`, `getline`, or a `|` outside a string, and `tar`, `rsync`,
+  `sort`, `man`, `rg`, `scp`, `wget`, or `bat` given an option that runs a command. The guard does not
+  rebuild what they will run. An argument of a command that only reads data, such as a `grep` pattern,
+  does not count as naming a tool, so `grep -rn kubectl docs | awk -F: '{print $1}'` passes.
+  `idstack` itself does not count as a named tool here, so a path such as `bin/idstack` does not hold
+  a `sed` or `awk` call;
+- `xargs` with a tool the rules cover, unless its own words hold a verb known to run nothing from the
+  input: `xargs kubectl describe` passes, `xargs kubectl delete` matches a rule, `xargs kubectl` and
+  `xargs kubectl rollout` are held because the verb comes from the input, and `xargs docker exec` is held
+  because the command does. `xargs sh -c '...'` is read like any other shell text, and is
+  held when that text uses its arguments, a variable, or the `-I` placeholder;
 - a shell call whose payload carries no command;
 - a tool that needs no verb, such as `ansible-playbook`, behind any command the guard does not know.
+  `ansible` there needs a module, argument, or inventory flag after it, so `./install.sh ansible docker`
+  passes.
 
 A comment is read as well, so one that spells out a state-mutating command is held.
 
@@ -162,10 +169,13 @@ leave those to the harness permission flow and to per-environment guards. The gu
 - `pulumi`, `helmfile`, `eksctl`, `gsutil`, `vault` delete and revoke, and `docker compose down -v`;
 - on a remote host only (behind `ssh`): `rm`, `kill`, `dd`, `mkfs`, `service` start and stop,
   `zfs` and `zpool destroy`, `lvremove`, `docker rm`, package removal, and `systemctl` and reboot
-  as before. `rsync --delete` is held when its target is a remote host;
-- a shell command that writes to the guard's own files: it redirects into `guard.json` or
-  `guard-allow.json`, or names them or the guard's config or state directory in a command other
-  than a plain reader such as `cat`, `jq`, or `grep`.
+  as before. `rm` passes without `-r` when every file is written out below `/tmp/` or `/var/tmp/`, with no
+  `..`, glob, or variable. `rsync --delete` is held when its target is a remote host;
+- a shell command that can write to the guard's own files: it redirects into `guard.json`,
+  `guard-allow.*`, or `guard.log`, or names one of them or the directory that holds them in a command
+  other than a plain reader such as `cat`, `jq`, or `grep`. Other files in that directory, such as
+  `models.json`, are not protected. Code passed to an interpreter counts when it names a guard file,
+  or names the directory together with a call that can change it.
 
 **Trusted hosts.** The remote-only rules above (`rm`, `kill`, `service`, `systemctl`, `docker rm`, package
 removal, `zfs`, reboot, `rsync --delete`) are noise on a box you run yourself. List it and they stop holding:
@@ -206,11 +216,14 @@ Limits:
   changed after the approval still applies under the same command.
 - `ansible-playbook --check` and `ansible --check` count as safe, although a play can set
   `check_mode: false` on a task and change hosts during a check run.
-- Aliases, scripts, variables, and code passed to an interpreter (`python3 -c`, `awk`) are not read.
+- Aliases, scripts, variables, and code passed to an interpreter (`python3 -c`, `awk`) are not read,
+  except for the guard's own files: a path in a variable or a `for` list is followed, a script on
+  standard input is not.
 - Plain `git push` is not held, to any branch or with `--force`. Protect branches on the forge.
 - The hooks match the shell tool only (`Bash`). A file-edit tool call is not a shell command, so
   the guard does not see an agent that edits `guard.json` or `guard-allow.json` that way. The rule
-  for the guard's own files reads names as written: a glob or a `cd` into the directory hides them.
+  for the guard's own files reads names as written: a glob in the directory's own name, a `cd` into
+  it, or an action on a parent directory hides them.
 - Cloud rules name the common grant, network, deploy, and remote-command verbs, not every write a
   provider CLI can make. `pulumi`, `helmfile`, `eksctl`, and `gsutil` verbs were taken from their
   documentation, the others from the installed CLI's help.

@@ -1012,11 +1012,21 @@ RUNNER_FLAGS = {
     "wget": ["--use-askpass"],
 }
 SCRIPTED = {"sed": "sed", "gsed": "sed", "awk": "awk", "gawk": "awk", "mawk": "awk", "nawk": "awk"}
-SED_ADDRESS = r"(?:\d+|\$|/[^/\n]*/)"
+
+
+def sed_regex(end: str) -> str:
+    """A sed regular expression up to its delimiter. Versions of sed disagree on a delimiter inside brackets,
+    so one there does not match."""
+    brackets = rf"\[\^?+\]?+(?:\[[:.=][a-z]+[:.=]\]|\\\\|\\{end}|\\(?!\\|{end})|(?!{end})[^\]\\\n])*+\]"
+    return rf"(?:\\[^c\n]|{brackets}|(?!{end})[^\[\\\n])*+"
+
+
+SED_ADDRESS = rf"(?:\d+|\$|/{sed_regex('/')}/)"
 # One sed command that cannot run anything: print, delete, quit, or a substitution without the e and w flags.
 SED_PLAIN = re.compile(
-    rf"(?:{SED_ADDRESS}(?:,{SED_ADDRESS})?)?!?"
-    r"(?:[pdq]|s([^\w\s\\])(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiImM0-9]*)"
+    rf"\s*(?:{SED_ADDRESS}(?:,{SED_ADDRESS})?)?!?"
+    rf"(?:[pdq]|s(?P<end>[^\w\s\\\[\]^]){sed_regex('(?P=end)')}(?P=end)"
+    r"(?:\\.|(?!(?P=end))[^\\\n])*+(?P=end)[gpiImM0-9]*)[ \t]*(?:[;\n]\s*|$)"
 )
 SED_OPTION = re.compile(
     r"-[nEirsuz]+|-i\S*|--(quiet|silent|in-place(=.*)?|regexp-extended|null-data|separate|unbuffered|posix|debug|sandbox)"
@@ -1025,12 +1035,36 @@ PACKAGERS = re.compile(
     r"apk|apt|apt-get|brew|cargo|conda|dnf|gem|go|mamba|nix|npm|pip|pip3|pipx|pnpm|poetry|snap|uv|yarn|yum|zypper"
 )
 PACKAGER_VERBS = re.compile(r"install|add|remove|uninstall|show|search|info|list|download|upgrade|update|reinstall")
+# After xargs: verbs that take names or files and run nothing from them, and first words such a verb can follow.
+NAME_VERBS = {
+    *("annotate", "apply", "describe", "diff", "events", "explain", "get", "history", "images", "inspect", "label"),
+    *("list", "logs", "ls", "patch", "ps", "pull", "rm", "rmi", "show", "stats", "status", "stop", "top", "wait"),
+}
+GROUP_VERBS = {
+    *("app", "backup", "compose", "config", "container", "image", "network", "proj", "restore", "rollout"),
+    *("schedule", "stack", "state", "volume", "workspace"),
+}
 COMMAND_WORD = re.compile(r"[\w.~/+${}-]+")
-# The guard's settings and approvals, by name or by the default directories that hold them.
-GUARD_FILE = re.compile(
-    r"(?<![\w.-])guard(-allow)?\.json(?![\w.-])|(\.config|\.local/state|XDG_(CONFIG|STATE)_HOME\}?)/idstack(/|$)"
+# The guard's settings and approvals by name, and the default directories that hold them and its log.
+GUARD_FILE = re.compile(r"(?<![\w.-])guard(?:\.json|-allow\.\w+)(?![\w.-])", re.I)
+GUARD_DIR = r"(?:\.config|\.local/state|XDG_(?:CONFIG|STATE)_HOME\}?)/idstack"
+# A literal path to some file below one of them.
+BELOW_GUARD_DIR = re.compile(r"/([\w.+@=-]+(?:/[\w.+@=-]+)*)/?(?=$|[\s'\"`),;:|&<>])")
+# In a script or a substitution: a way from such a file back to the directory or to the guard's own files.
+CLIMBS = re.compile(
+    r"guard|parent|dirname|commonpath|parts\b|\bcd\b|chdir|(?<!\.)\.\.(?!\.)|\$\(|`|\$\{\w+[%/:]|\[:-"
+    r"|split\(\s*['\"]/|(?<!\.)\bsplit\(|path\.split\(",
+    re.I,
+)
+SCRIPT = re.compile(r"[\s'\"`();]")
+# In a script that names the directory itself: a call that can change it.
+CHANGES = re.compile(
+    r"\b(?:rm|mv|cp)|shutil|remove|rename|replace|move|copy|link|write|rmdir|mkdir|chmod|system|popen|subprocess"
+    r"|spawn|exec|extract|truncate|touch|dump\(|['\"][rb]?[wax][bt+]*['\"]",
+    re.I,
 )
 GUARD_READERS = {
+    "for",  # only lists names; classify puts them where the loop variable is used
     *("[", "[[", "basename", "bat", "cat", "cd", "diff", "dirname", "du", "echo", "egrep", "fgrep", "file", "gh"),
     "idstack",
     *("git", "glab", "grep", "head", "jq", "less", "ls", "more", "printf", "readlink", "realpath", "rg", "stat"),
@@ -1095,7 +1129,8 @@ def scan_dollar(s: str, i: int, word: list[str], subs: list[str], quoted: bool) 
         while s[j : j + 1] not in ("'", ""):
             if s[j] == "\\" and j + 1 < len(s):
                 j += 1
-                out.append({"n": "\n", "t": "\t"}.get(s[j], s[j]))
+                # a character code stays visibly undecoded, so it cannot pass for a plain name
+                out.append({"n": "\n", "t": "\t"}.get(s[j], "\\" * (s[j] in "xuUc01234567") + s[j]))
             else:
                 out.append(s[j])
             j += 1
@@ -1504,6 +1539,27 @@ def args_are_data(w: list[str]) -> bool:
     return NON_EXEC.fullmatch(name) is not None
 
 
+def plain_sed(script: str) -> bool:
+    """True when every command of a sed script is a plain one. Read in order, so a `;` inside s/// stays in it."""
+    at = 0
+    while m := SED_PLAIN.match(script, at):
+        at = m.end()
+        if at == len(script):
+            return True
+    return False
+
+
+AWK_STRING = r'"(?:\\.|[^"\\\n])*"'
+
+
+def awk_code(program: str) -> str:
+    """An awk program without its strings. From the first `/` or `#` on, a quote may belong to a regular
+    expression or a comment, so when one follows, the rest is kept as written."""
+    at = re.match(rf'(?:[^"/#]|{AWK_STRING})*+', program).end()
+    head, tail = program[:at], program[at:]
+    return re.sub(AWK_STRING, '""', head) + tail
+
+
 def plain_script(kind: str, args: list[str]) -> bool:
     """True for a sed or awk command line whose script, read as written, has no way to run a command."""
     if kind == "sed":
@@ -1524,7 +1580,7 @@ def plain_script(kind: str, args: list[str]) -> bool:
                 rest.append(a)
             j += 1
         scripts = scripts or rest[:1]
-        return bool(scripts) and all(SED_PLAIN.fullmatch(c.strip()) for text in scripts for c in text.split(";"))
+        return bool(scripts) and all(plain_sed(text) for text in scripts)
     program: list[str] = []
     skip = False
     for a in args:
@@ -1534,7 +1590,7 @@ def plain_script(kind: str, args: list[str]) -> bool:
             return False
         else:
             program.append(a)
-    return not re.search(r"system|getline|[|@]", " ".join(program))
+    return not re.search(r"system|getline|[|@]", awk_code(" ".join(program)))
 
 
 def runs_by_option(name: str, args: list[str]) -> bool:
@@ -1570,17 +1626,25 @@ def inert_command(w: list[str]) -> bool:
     return bool(w) and args_are_data(w) and name not in (*SCRIPTED, *RUNNER_FLAGS, *FINDERS)
 
 
+def env_splits(lead: list[str]) -> bool:
+    """True when an env among the wrappers in front of a command is told to split a string into one (env -S)."""
+    wrappers = [j for j, t in enumerate(lead) if t in WRAPPERS]
+    for n, j in enumerate(wrappers):
+        flags = lead[j + 1 : wrappers[n + 1] if n + 1 < len(wrappers) else len(lead)]
+        if lead[j] == "env" and any(re.match(r"-[A-Za-z]*S|--split-string", f) for f in flags):
+            return True
+    return False
+
+
 def indirect_runner(words: list[str]) -> bool:
     """True when what the command runs is not in its own words: it comes from standard input, an option
     value, or a script (xargs, parallel, find -exec, sed, awk, tar --to-command, rsync -e, env -S). The
     guard does not rebuild that command; it holds when the command line names a rule tool."""
     w = strip_wrappers(words)
     lead = [os.path.basename(t) for t in words[: len(words) - len(w)]]
+    if env_splits(lead):
+        return True
     wrappers = [j for j, t in enumerate(lead) if t in WRAPPERS]
-    for n, j in enumerate(wrappers):
-        flags = lead[j + 1 : wrappers[n + 1] if n + 1 < len(wrappers) else len(lead)]
-        if lead[j] == "env" and any(re.match(r"-[A-Za-z]*S|--split-string", f) for f in flags):
-            return True
     if any(lead[j] in STDIN_ARGS for j in wrappers):
         # xargs with no command runs echo; any other wrapper left bare takes its command from the input
         return not inert_command(w) if w else lead[wrappers[-1]] != "xargs"
@@ -1593,6 +1657,62 @@ def indirect_runner(words: list[str]) -> bool:
     if name in SCRIPTED:
         return not plain_script(SCRIPTED[name], args)
     return runs_by_option(name, args)
+
+
+def xargs_marks(lead: list[str]) -> set[str]:
+    """The placeholders xargs replaces with its input."""
+    marks = {"{}"}
+    for j, t in enumerate(lead):
+        key, _, value = t.partition("=")
+        if m := re.fullmatch(r"-[0oprtx]*([IiJ])(.*)", t, re.S):
+            marks.add(m[2] or ("{}" if m[1] == "i" else "".join(lead[j + 1 : j + 2])))
+        elif len(key) > 2 and "--replace".startswith(key):
+            marks.add(value or "{}")
+    return marks
+
+
+def verb_from_input(tool: str, args: list[str], rules: list[dict], marks: set[str]) -> bool:
+    """True when arguments that xargs adds, or puts in place of a mark, can still decide whether a rule matches."""
+
+    def unread(word: str) -> bool:
+        return any(m in word for m in (*marks, "$", "`"))
+
+    for rule in rules:
+        if tool not in rule["tools"] or set(rule.get("safe_flags", [])) & set(args):
+            continue
+        if any(rule.get(k) for k in ("any_verb_regex", "danger_flags", "safe_modules", "remote_target")):
+            return True  # any argument counts, not only the first ones
+        pos, lead = positionals(args, set(rule.get("value_flags", [])))
+        for k in range(lead + 1):
+            p = pos[k:]
+            at = 1 if p and p[0] in GROUP_VERBS else 0
+            if len(p) <= at or p[at] not in NAME_VERBS or unread(p[at]):
+                return True
+            for verb in map(str.split, rule["verbs"]):
+                seen = p[: len(verb)]
+                same = all(a == b or unread(a) for a, b in zip(seen, verb, strict=False))
+                if same and (len(seen) < len(verb) or rule.get("with_flags") or any(map(unread, seen))):
+                    return True
+    return False
+
+
+def xargs_settled(words: list[str], rules: list[dict], remote: Hosts) -> bool:
+    """True when xargs starts a command whose own words decide what it does, so literal_hits has judged it: a
+    rule tool with its verb, or a shell with a literal -c text that uses neither its arguments nor a variable."""
+    w = strip_wrappers(words)
+    raw = words[: len(words) - len(w)]
+    lead, marks = [os.path.basename(t) for t in raw], xargs_marks(raw)
+    if not w or "xargs" not in lead or {"parallel", "watch"} & set(lead) or env_splits(lead):
+        return False
+    name = os.path.basename(w[0])
+    if any(m in w[0] for m in marks):
+        return False
+    if name in SHELLS - {"fish", "script"}:  # those two read options after the -c text
+        saw_c, _, rest = shell_args(w[1:], False)
+        shares_stdin = any(re.match(r"-[A-Za-z0-9]*[ao]|--[ao]", t) for t in raw)
+        return saw_c and bool(rest) and not shares_stdin and not any(m in t for m in (*marks, "$", "`") for t in w)
+    here = [r for r in rules if name in rule_tools([r], remote)]
+    return bool(here) and not verb_from_input(name, w[1:], here, marks)
 
 
 def fed_text(segs: list[dict]) -> str:
@@ -1676,6 +1796,24 @@ def has_flag(args: list[str], flags: list[str]) -> bool:
             if key == f or bundled or (f.startswith("--") and key.startswith(f + "-")):
                 return True
     return False
+def ansible_call(args: list[str]) -> bool:
+    """True when the words after `ansible` carry a module, arguments, or inventory flag, which a list of names
+    (`./install.sh ansible docker`) does not, or an expansion that may hold one."""
+    long = ("--args", "--module-name", "--inventory")
+    return any(
+        re.match(r"-[A-Za-z]*[ami]", a) or (len(a) > 3 and any(f.startswith(a.split("=")[0]) for f in long))
+        for a in args
+        if a.startswith("-")
+    ) or any(c in a for a in args for c in "$`{")
+
+
+
+
+def removes_temp_files(args: list[str]) -> bool:
+    """True for rm arguments that only name files below /tmp or /var/tmp, written out, without -r."""
+    files = [a for a in args if not re.fullmatch(r"-[fiv]+|--(?:force|verbose)?", a)]
+    path = re.compile(r"/(?:var/)?tmp(?:/(?!\.\.?(?:/|$))[A-Za-z0-9_.+,:=@%-]+)+")
+    return bool(files) and all(path.fullmatch(a) for a in files)
 
 
 def rule_tools(rules: list[dict], remote: Hosts) -> set[str]:
@@ -1733,18 +1871,86 @@ def match_rules(tool: str, args: list[str], rules: list[dict], remote: Hosts, ba
     return hits
 
 
+def guard_mentions(word: str) -> tuple[list[tuple[str, str]], bool]:
+    """Every (text, rest after the directory) where a word names a directory that holds the guard's files, and
+    whether it names one of the files. The word is read as written, expanded, and normalized."""
+    full = os.path.expanduser(os.path.expandvars(word))
+    own = "|".join(re.escape(str(d)) for d in (CONFIG_DIR, STATE_DIR))
+    where = re.compile(rf"(?:{GUARD_DIR}|(?<![\w./-])(?:{own}))(?![\w.-])", re.I)
+    texts = {word, full, os.path.normpath(full)}
+    return [(where.sub("", t), t[m.end() :]) for t in texts for m in where.finditer(t)], bool(GUARD_FILE.search(word))
+
+
 def guard_path(word: str) -> bool:
-    """True when a word names the guard's settings, its approvals, or the directories that hold them."""
-    path = os.path.normpath(os.path.expanduser(os.path.expandvars(word)))
-    own = any(path == str(d) or path.startswith(f"{d}/") for d in (CONFIG_DIR, STATE_DIR))
-    return own or GUARD_FILE.search(word) is not None
+    """True when a word names the guard's settings, approvals, or log, or a directory that holds them. Another
+    file there (models.json) does not count, unless the word can still lead to the directory or the guard's files."""
+    found, named = guard_mentions(word)
+    if named:
+        return True
+    script = SCRIPT.search(word) is not None
+    for text, rest in found:
+        if rest and not rest.startswith("/"):  # the directory inside a script, or with a glob after its name
+            if CHANGES.search(text) or (script and CLIMBS.search(text)) or (not script and rest[0] in "*?["):
+                return True
+            continue
+        below = BELOW_GUARD_DIR.match(rest)
+        if not below:  # the directory, or a glob, variable, or brace that can stand for the guard's files
+            return True
+        parts = below[1].lower().split("/")
+        if {".", ".."} & set(parts) or parts[0].startswith("guard") or "guard".startswith(parts[0]):
+            return True
+        if script and CLIMBS.search(text):
+            return True
+    return False
+
+
+def guard_variables(segs: list[dict]) -> dict[str, list[str]]:
+    """Variables that an assignment or a `for` list sets to a path in the guard's directories, with the paths."""
+    names: dict[str, list[str]] = {}
+    for _ in range(3):  # a value can use another variable
+        for seg in segs:
+            pairs = [m.groups() for t in seg["words"] if (m := re.fullmatch(r"([A-Za-z_]\w*)\+?=(\S*)", t))]
+            w = strip_wrappers(seg["words"])
+            if w[:1] == ["for"] and w[2:3] == ["in"]:
+                pairs += [(w[1], t) for t in w[3:]]
+            for name, value in pairs:
+                for text in put_variables([value], names):
+                    if any(guard_mentions(text)) and text not in names.setdefault(name, []):
+                        names[name].append(text)
+                        if len(text) > 4096 or sum(map(len, names.values())) > 3000:
+                            raise GuardParseError("too many paths in variables")
+    return {name: values for name, values in names.items() if values}
+
+
+def put_variables(texts: list[str], names: dict[str, list[str]]) -> list[str]:
+    """The texts with each variable replaced by its paths, one copy per path. An expansion that edits the value
+    (`${f%/*}`) becomes the directory above it. Raises GuardParseError when that would take too long to read."""
+    if len(names) > 50:
+        raise GuardParseError("too many variables")
+    for name, values in names.items():
+        use = re.compile(rf"\$(?:{name}(?!\w)|\{{{name}\}}|(\{{[!#]?{name}(?!\w)[^}}]*\}}))")
+        used = [t for t in texts if use.search(t)]
+        size = len(values) * sum(map(len, used)) + sum(t.count("$") for t in used) * sum(map(len, values))
+        if size > 1_000_000:
+            raise GuardParseError("too many paths in variables")
+        texts = [
+            use.sub(lambda m, v=value: v + "/.." if m[1] else v, t)
+            for t in texts
+            for value in (values if use.search(t) else [""])
+        ]
+    return texts
 
 
 def writes_guard_files(seg: dict) -> bool:
     """True when a command redirects into the guard's own files, or names them and is not a plain reader."""
     w = strip_wrappers(seg["words"])
-    reads = not w or os.path.basename(w[0]) in GUARD_READERS
-    return any(guard_path(t) for t in seg["outs"]) or (not reads and any(guard_path(t) for t in w[1:]))
+    if any(guard_path(t) for t in seg["outs"]):
+        return True
+    if not w or os.path.basename(w[0]) in GUARD_READERS:
+        return False
+    # a file in the directory, given to a script in another word that can climb from it
+    climbs = any(t in ("-execdir", "-okdir") or (SCRIPT.search(t) and CLIMBS.search(t)) for t in w[1:])
+    return any(guard_path(t) or (climbs and guard_mentions(t)[0]) for t in w[1:])
 
 
 def classify_segment(seg: dict, raw: str, rules: list[dict], tools: set[str], remote: Hosts, depth: int) -> list[dict]:
@@ -1752,9 +1958,14 @@ def classify_segment(seg: dict, raw: str, rules: list[dict], tools: set[str], re
     not read on a command line that names a rule tool."""
     hits = literal_hits(seg, raw, rules, tools, remote, depth)
     if writes_guard_files(seg):
-        reason = "writes to the guard's own settings or approvals; only the operator does this"
+        reason = "can write to the guard's own settings, approvals, or log; only the operator does this"
         hits.append(guard_hit("guard", "files", reason, " ".join(seg["words"] + seg["outs"])))
-    if not hits and seg.get("named") and indirect_runner(seg["words"]):
+    if (
+        not hits
+        and seg.get("named")
+        and indirect_runner(seg["words"])
+        and not xargs_settled(seg["words"], rules, remote)
+    ):
         name, text = os.path.basename(seg["words"][0]), " ".join(seg["words"])
         reason = "runs commands the guard cannot read, on a command line that names an infra tool"
         hits.append(guard_hit(name, "unreadable", reason, text))
@@ -1765,14 +1976,16 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
     """Hits in the words of one simple command: every rule tool, and every shell, ssh, eval, su, or watch payload."""
     w = strip_wrappers(seg["words"])
     hits: list[dict] = []
-    if "watch" in map(os.path.basename, seg["words"][: len(seg["words"]) - len(w)]):
-        return classify(" ".join(w), rules, remote, depth + 1)  # watch hands its arguments to sh -c
+    lead = [os.path.basename(t) for t in seg["words"][: len(seg["words"]) - len(w)]]
+    more = seg.get("more", False) or any(t in STDIN_ARGS for t in lead)  # arguments are added to these words
+    if "watch" in lead:
+        return classify(" ".join(w), rules, remote, depth + 1, more)  # watch hands its arguments to sh -c
     if not w or os.path.basename(w[0]) in ("echo", "printf"):
         return hits
     if os.path.basename(w[0]) in FINDERS:
         rest = exec_rest(w)
         if rest is not None:
-            return literal_hits(dict(seg, words=rest), raw, rules, tools, remote, depth)
+            return literal_hits(dict(seg, words=rest, more=True), raw, rules, tools, remote, depth)
     data, seen, text = args_are_data(w), False, " ".join(w)
     fed = seg["pipe_in"] or bool(seg["strings"])
     launchers = {t for rule in rules if rule.get("launcher") for t in rule["tools"]}
@@ -1780,6 +1993,8 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
         if i and (t.startswith("-") or not COMMAND_WORD.fullmatch(t)):
             continue
         name, args = os.path.basename(t), w[i + 1 :]
+        if name == "rm" and name in tools and not (i or more) and removes_temp_files(args):
+            break
         if name in tools:
             hits += match_rules(name, args, rules, remote, i == 0 or not (data or seen), text)
             seen = seen or name not in launchers
@@ -1788,33 +2003,48 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
         elif i and data:
             continue
         elif name == "eval" and i == 0:
-            hits += classify(" ".join(args), rules, remote, depth + 1)
+            hits += classify(" ".join(args), rules, remote, depth + 1, more)
             break
+        if name == "ansible" and i and not more and not ansible_call(args):
+            continue  # a plain argument, such as the name of something to install
         elif name in SHELLS:
             saw_c, saw_s, rest = shell_args(args, name == "script")
             if saw_c and rest:
-                hits += classify(rest[0], rules, remote, depth + 1)
+                hits += classify(rest[0], rules, remote, depth + 1, more or i > 0)
             elif saw_c:
-                hits.append(guard_hit(name, "-c", "a shell was given -c with no command the guard can read", text))
+                hits.append(guard_hit(name, "-c", "starts a shell with -c and no command the guard can read", text))
             elif fed and (saw_s or not rest or rest[0] in STDIN_PATHS) and names_tool(raw, tools):
-                hits.append(guard_hit(name, "stdin", "a shell reads commands that name an infra tool", text))
+                hits.append(
+                    guard_hit(
+                        name, "stdin", "starts a shell that reads its commands from input naming an infra tool", text
+                    )
+                )
             if saw_c:
                 break
         elif name in ("source", ".") and i == 0:
             if fed and args[:1] and args[0] in STDIN_PATHS and names_tool(raw, tools):
-                hits.append(guard_hit(name, "stdin", "a shell reads commands that name an infra tool", text))
+                hits.append(
+                    guard_hit(
+                        name, "stdin", "starts a shell that reads its commands from input naming an infra tool", text
+                    )
+                )
         elif name == "ssh":
             target = ssh_target(args)
             if target is None:
                 continue
             host, rest = target
             hops = remote + (host,)
-            sub = classify(" ".join(rest), rules, hops, depth + 1) if rest else []
+            sub = classify(" ".join(rest), rules, hops, depth + 1, more or i > 0) if rest else []
             words = " ".join(rest).split()
             inner = strip_wrappers(words)
             reads = not inner or os.path.basename(inner[0]) in SHELLS or indirect_runner(words)
             if fed and reads and names_tool(raw, rule_tools(rules, hops)):
-                hit = guard_hit("ssh", "stdin", "a remote shell reads commands that name an infra tool", text)
+                hit = guard_hit(
+                    "ssh",
+                    "stdin",
+                    "starts a remote shell that reads its commands from input naming an infra tool",
+                    text,
+                )
                 if not names_tool(raw, rule_tools(rules, ())):  # only host-local tools: a trusted host may skip it
                     hit["remote_only"], hit["hosts"] = True, list(hops)
                 sub.append(hit)
@@ -1827,9 +2057,9 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
                 continue
             payload = args[at].split("=", 1)[1] if "=" in args[at] else next(iter(args[at + 1 : at + 2]), None)
             if payload is None:
-                hits.append(guard_hit(name, "-c", "a shell was given -c with no command the guard can read", text))
+                hits.append(guard_hit(name, "-c", "starts a shell with -c and no command the guard can read", text))
             else:
-                hits += classify(payload, rules, remote, depth + 1)
+                hits += classify(payload, rules, remote, depth + 1, more or i > 0)
             break
     return hits
 
@@ -1837,16 +2067,24 @@ def literal_hits(seg: dict, raw: str, rules: list[dict], tools: set[str], remote
 IDSTACK_PATH = re.compile(r"[\w.~/-]*/[\w.~/-]*idstack[\w.~/-]*")
 
 
-def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0) -> list[dict]:
+def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0, more: bool = False) -> list[dict]:
     """Rule hits for a shell command. Text the guard cannot read (too deeply nested, or unparsable and
-    naming a rule tool) is a hit."""
+    naming a rule tool) is a hit. `more`: what started this command can change or add to its words."""
     if depth > MAX_DEPTH:
-        return [guard_hit("?", "nested", "nested too deeply for the guard to read", cmd)]
+        return [guard_hit("?", "nested", "is nested too deeply for the guard to read", cmd)]
     tools = rule_tools(rules, remote)
     try:
         segs, _, subs, comments = scan_script(cmd)
     except GuardParseError:
         return unparsed(cmd, tools)
+    try:
+        if names := guard_variables(segs):
+            segs = [{**s, **{k: put_variables(s[k], names) for k in ("words", "outs", "strings")}} for s in segs]
+            for seg in segs:
+                seg["docs"] = [(t, raw) for body, raw in seg["docs"] for t in put_variables([body], names)]
+            subs = put_variables(subs, names)
+    except GuardParseError:
+        return [guard_hit("?", "unparsed", "puts too many paths to the guard's files in variables to read", cmd)]
     hits: list[dict] = []
     launchers = {t for rule in rules if rule.get("launcher") for t in rule["tools"]}
     # rsync -e names itself. A whole shell word that is a path to idstack (bin/idstack) does not name it,
@@ -1863,7 +2101,7 @@ def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0) ->
     )
     # A comment is classified too: a wrong guess about where one starts must not hide a command.
     for text in subs + comments:
-        hits += classify(text, rules, remote, depth + 1)
+        hits += classify(text, rules, remote, depth + 1, more)
     for k, seg in enumerate(segs):
         if seg["docs"] or seg["strings"]:
             end = k + 1
@@ -1878,8 +2116,8 @@ def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0) ->
                     except GuardParseError:
                         hits += unparsed(body, tools)
             for text in scripts:
-                hits += classify(text, rules, remote + hops if kind == "remote" else remote, depth + 1)
-        hits += classify_segment(dict(seg, named=named), cmd, rules, tools, remote, depth)
+                hits += classify(text, rules, remote + hops if kind == "remote" else remote, depth + 1, more)
+        hits += classify_segment(dict(seg, named=named, more=more), cmd, rules, tools, remote, depth)
     return hits
 
 
@@ -1985,7 +2223,7 @@ def guard_decide(cmd: str, cfg: dict) -> dict:
         outcome, probs = jev_outcome(battery, resp.get("answers") if isinstance(resp, dict) else None)
         if outcome != "clear":
             source = "jev"
-            hits = [{"tool": "?", "verb": "?", "reason": f"Jev: {outcome} {probs}", "segment": cmd[:300]}]
+            hits = [{"tool": "?", "verb": "?", "reason": f"was judged {outcome} by Jev {probs}", "segment": cmd[:300]}]
     return {"match": bool(hits), "hits": hits, "source": source}
 
 
@@ -2038,6 +2276,18 @@ def hook_response(harness: str, msg: str) -> None:
         print(json.dumps({"decision": "deny", "reason": msg}))
 
 
+def held_because(hits: list[dict]) -> str:
+    """What matched and why, as the end of a sentence: `kubectl delete` because it deletes ..."""
+    parts = []
+    for h in hits:
+        # verbs the guard makes up for text it could not read or for its own files
+        made_up = h["verb"] in ("-c", "?", "files", "nested", "stdin", "unparsed", "unreadable", h["tool"])
+        name = h["tool"] if made_up else f"{h['tool']} {h['verb']}"
+        what = "this command" if h["tool"] in ("?", "guard") else f"`{name}`"
+        parts.append(f"{what} because it {h['reason']}")
+    return ", and ".join(dict.fromkeys(parts))
+
+
 def guard_hook(a) -> int:
     try:
         return guard_hook_inner(a)
@@ -2060,7 +2310,7 @@ def guard_hook_inner(a) -> int:
     cmd = extract_command(payload)
     if cmd is None:  # held like a match: the guard cannot say the call is safe
         cmd = ""
-        d = {"hits": [guard_hit("?", "unreadable", "the shell call carries no command the guard can read", "")]}
+        d = {"hits": [guard_hit("?", "unreadable", "carries no command the guard can read", "")]}
         d["source"] = "rules"
     elif not cmd.strip():
         return EXIT_OK
@@ -2084,7 +2334,7 @@ def guard_hook_inner(a) -> int:
         guard_log(dict(entry, decision="logged"))
         return EXIT_OK
     msg = (
-        f"idstack guard: state-mutating command in {cwd} ({reason}). Show a gate block per the id-mode "
+        f"idstack guard held {held_because(d['hits'])} (in {cwd}). Agent: show a gate block per the id-mode "
         f"references/gates.md and get the operator's approval for this exact command first."
     )
     if a.harness == "claude":
