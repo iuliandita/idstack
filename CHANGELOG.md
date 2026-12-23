@@ -6,13 +6,21 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-23
+
+The guard holds fewer harmless commands and costs less per command. It is a major version because what the guard
+protects changed; it stays off by default.
+
+After updating, run the installer again so Codex picks up the shorter skill list, and trust the idstack hook again
+in Codex's `/hooks`.
+
 ### Changed
 
-- Breaking: what the guard holds has changed. Over `ssh`, `rm` without `-r` passes when every file is written out
-  below `/tmp/` or `/var/tmp/`. In the guard's own directories only `guard.json`, `guard-allow.*`, `guard.log`, and
-  the directories themselves are protected, so other files there, such as `models.json`, can be written. Newly
-  held: a line that puts a guard path in a variable and runs anything but plain readers, and code passed to an
-  interpreter that names one of those directories together with a call that can change it. (#139)
+- Breaking: what the guard holds has changed. Over `ssh`, a non-recursive `rm` passes when every file is written out
+  below `/tmp/` or `/var/tmp/`. In the guard's own directories only `guard.json`, `guard-allow.*`, `guard.log`,
+  `guard-pycache`, and the directories themselves are protected, so other files there, such as `models.json`, can be
+  written. Newly held: a line that puts a guard path in a variable and runs anything but plain readers, and code
+  passed to an interpreter that names one of those directories together with a call that can change it. (#139)
 - The guard's prompt says what matched and why, instead of calling every held command state-mutating. (#139)
 - The guard hook is faster. It exits before it loads the CLI while the mode is `off`, imports only what it needs,
   and keeps the CLI's bytecode in `guard-pycache` in the guard's state directory instead of compiling it for every
@@ -25,8 +33,8 @@ v0.x was the prerelease phase, where breaking changes were expected.
 ### Fixed
 
 - The guard no longer holds these reads on a command line that names an infra tool: a `sed` substitution with a `;`
-  in it, `awk` with a quoted `|`, and `xargs` with a tool and a verb that runs nothing from the input, such as
-  `xargs kubectl describe`. (#139)
+  in it, `awk` with a quoted `|` in a plain `print`, such as `awk '{print $1 "|" $2}'`, and `xargs` with a tool and
+  a verb that runs nothing from the input, such as `xargs kubectl describe`. (#139)
 - `ansible` as a plain argument, as in `./install.sh ansible docker`, is no longer read as an Ansible call. (#139)
 - A `sed` script that hides an `e` command behind an escaped or bracketed delimiter is now held. (#139)
 - Codex: explicit-only pstack skills stay out of the initial prompt and remain callable by name. (#133)
@@ -386,7 +394,8 @@ playbooks yet.
   Code and Codex CLIs, security scanning, release workflow, issue and PR templates, and Dependabot
   for workflow actions and the pinned CLIs.
 
-[Unreleased]: https://github.com/iuliandita/idstack/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/iuliandita/idstack/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/iuliandita/idstack/compare/v1.2.1...v2.0.0
 [1.2.1]: https://github.com/iuliandita/idstack/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/iuliandita/idstack/compare/v1.1.5...v1.2.0
 [1.1.5]: https://github.com/iuliandita/idstack/compare/v1.1.4...v1.1.5
