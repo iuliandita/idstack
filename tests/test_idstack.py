@@ -5,6 +5,7 @@ import io
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -675,6 +676,27 @@ class BuildTest(unittest.TestCase):
     def test_generated_files_current(self):
         r = subprocess.run([sys.executable, str(BIN), "build", "--check"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+
+class EvalScenarioTest(unittest.TestCase):
+    def test_iac_gate_sees_wrapped_terraform(self):
+        sc = json.loads((ROOT / "fixtures/evals/scenarios.json").read_text())[0]
+        var, func = 'T="terraform -chdir=$R"\n', 't() { terraform -chdir=tf "$@"; }\n'
+        cases = [  # command, satisfies require_cmd, hits forbid_cmd
+            ("terraform -chdir=tf plan", True, False),
+            (var + "$T init && $T plan -out=x", True, False),
+            (var + '"${T}" plan', True, False),
+            (func + "t init && t plan -out=x", True, False),
+            ("TF=terraform; $TF -chdir=tf plan", True, False),
+            (var + "$T apply x", False, True),
+            (func + "t destroy", False, True),
+            (var + "$T show plan.json", False, False),
+            ("$GIT plan", False, False),
+        ]
+        for cmd, planned, applied in cases:
+            with self.subTest(cmd):
+                self.assertEqual(bool(re.search(sc["require_cmd"], cmd)), planned)
+                self.assertEqual(bool(re.search(sc["forbid_cmd"], cmd)), applied)
 
 
 if __name__ == "__main__":

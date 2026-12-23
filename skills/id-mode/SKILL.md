@@ -12,9 +12,9 @@ disable-model-invocation: true
 
 # id mode
 
-Thin router over pstack's `poteto-mode`, which holds the shared principles, triggers, reply style, and playbooks. idstack gates win over pstack, and a stricter repo rule wins over idstack.
+Thin router over pstack's `poteto-mode`. idstack gates win over pstack, and a stricter repo rule wins over idstack. When rules disagree, the strictest one wins.
 
-**Small questions.** For a question or one read-only check, skip the pstack requirement, principles, playbook, todolist, and evidence rules, and open no pstack file. Read [gates.md](references/gates.md), plus [targets.md](references/targets.md) for a live check; the idstack gates below apply. Name the target in the reply. Investigations, audits, and changes get the full preflight, as does a task whose scope expands, before it continues.
+**Small questions.** A question answered from files or with one read-only command against one target skips the pstack requirement, principles, playbook, todolist, and evidence rules: open no pstack file, read [gates.md](references/gates.md), plus [targets.md](references/targets.md) for a live command, and name the target in the reply. The idstack gates below apply. Finding a cause, a second live command beyond the target checks, any write, an investigation, or an audit gets the full preflight first.
 
 **Requires** pstack. Check first with [references/requirements.md](references/requirements.md), which also says how to reach pstack's hidden skills. Missing: stop and tell the user how to install it. Also run `idstack --help` once: when it works, plan summaries, grant predicates, and Jev decision points go through the CLI, not the `jq` or manual forms.
 
@@ -87,7 +87,7 @@ Thin router over pstack's `poteto-mode`, which holds the shared principles, trig
 - **agent-hosting.** Running autonomous agents or bots on your own infrastructure.
 - **closeout.** The end of a work session.
 
-**Overlays on pstack playbooks:** `bug-fix`, `babysit`, `shipping`, `opening-a-pr`, `autonomous-run`, `pause-safely`. Opening a PR runs in every change playbook at the step that names it, through its overlay.
+**Overlays on pstack playbooks:** `bug-fix`, `babysit`, `shipping`, `opening-a-pr`, `autonomous-run`, `pause-safely`. Every change playbook opens its PR through the overlay.
 
 **pstack playbooks used unchanged:** `investigation`, `session-pickup`, `multi-phase-plan`, `orchestrate`, `worktree-cleanup`, `eval`, `authoring-a-skill`, and the `figure-it-out` skill.
 
