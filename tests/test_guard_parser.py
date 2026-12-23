@@ -198,6 +198,12 @@ MUST_HOLD = {
     "sed: delimiter inside brackets": "kubectl get pods | sed 's/[/]x/;s/e #/p/'",
     "sed: delimiter after a bracket that starts with ]": "kubectl get pods | sed 's/[^]/]x/;s/e #/p/'",
     "sed: delimiter after a character class": "kubectl get pods | sed 's/[[:alpha:]/]x/;s/e #/p/'",
+    "ssh rm: an escaped space, hex": "ssh h $'rm -f /tmp/x\\x20/etc/passwd'",
+    "ssh rm: an escaped space, octal": "ssh h $'rm -f /tmp/x\\040/etc/passwd'",
+    "ssh rm: an escaped space, unicode": "ssh h $'rm -f /tmp/x\\u0020/etc/passwd'",
+    "ssh rm: an escaped space behind a local shell": "bash -c $'ssh h rm -f /tmp/x\\x20/etc/passwd'",
+    "ssh rm: a relative file after --": "ssh h 'rm -- /tmp/x -f'",
+    "awk: pipe after a division and a quoted pipe": f'awk \'{{ x = $1/2 "|"; print | "{DELETE}" }}\'',
     "awk: system with a field": "awk '{system(\"kubectl delete \" $1)}'",
     "awk: pipe after a quoted pipe": f'awk \'{{ print "a|b" | "{DELETE}" }}\'',
     "awk: pipe after a quote in a regex": f'awk \'/"/ {{ print | "{DELETE}"; x = "" }}\'',
@@ -214,6 +220,7 @@ MUST_PASS = {
     "sed: semicolon as the delimiter": "kubectl get pods | sed 's;a;b;'",
     "awk: quoted pipe": "kubectl get pods | awk -F'|' '{print NR\"|\"$1}'",
     "awk: quoted pipe and a division": "kubectl top pods | awk '{print $1\"|\"$2/1024}'",
+    "awk: quoted pipe after a division": "kubectl top pods | awk '{print $2/1024 \"|\" $1}'",
     "heredoc: prose for a file names a delete": f"cat > body.md <<'EOF'\nThis stops `{DELETE}` early.\nIt's done.\nEOF",
     "heredoc: commit message in a substitution": (
         f"git commit -m \"$(cat <<'EOF'\nfix(guard): hold {DELETE} behind xargs\n\nit's held now\nEOF\n)\""
@@ -555,7 +562,37 @@ class ShimTest(HookCase):
                 )
                 self.assertEqual(bool(r.stdout), cli)
                 self.assertEqual("tomllib" in r.stderr, cli)
-                self.assertNotRegex(r.stderr, r"urllib\.request|concurrent\.futures")
+                self.assertNotRegex(r.stderr, r"urllib\.request|concurrent\.futures|subprocess|hashlib")
+
+    def test_bytecode_goes_to_a_private_directory_or_nowhere(self):
+        root = self.tmp / "plugin"
+        for name in ("bin", "hooks", "src"):
+            shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+        cache = self.state / "guard-pycache"
+        stdin = json.dumps(payload("claude", DELETE, str(self.work)))
+        self.set_mode("ask")
+
+        def run() -> list[Path]:
+            out = self.run_hook(
+                "claude", stdin, entry=root / "hooks/guard_hook.py", env={"PYTHONDONTWRITEBYTECODE": ""}
+            )
+            self.assertEqual(decision(out), "ask")
+            self.assertEqual(list(root.rglob("*.pyc")), [], "the plugin folder is left alone")
+            return list(cache.rglob("*.pyc")) if cache.is_dir() else []
+
+        (cached,) = run()
+        self.assertTrue(cached.name.startswith("idstack"), "only the CLI is cached")
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+        shutil.rmtree(cache)
+        cache.mkdir()
+        cache.chmod(0o755)
+        self.assertEqual(run(), [], "a directory others can read into is not used")
+        cache.rmdir()
+        cache.symlink_to(self.work)
+        self.assertEqual(run(), [], "nor is a link")
+        cache.unlink()
+        cache.mkdir(mode=0o500)
+        self.assertEqual(run(), [], "a read-only directory is harmless")
 
     def test_shim_parses_as_old_python(self):
         ast.parse(SHIM.read_text(), feature_version=(3, 7))

@@ -17,13 +17,11 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import fcntl
-import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import time
 import tomllib
@@ -392,8 +390,7 @@ def load_battery(name: str) -> dict:
     return json.loads(path.read_text())
 
 
-# The network and thread-pool modules are imported where they are used: the guard hook loads this file for
-# every shell command, and they are most of its start-up time.
+# Modules the guard hook does not need are imported where they are used: it loads this file for every shell command.
 def jev_opener():
     """An HTTP opener that follows no redirect."""
     import urllib.request
@@ -686,6 +683,8 @@ INFRA_CLIS = [
 
 
 def run_quiet(cmd: list[str], timeout: int = 20) -> tuple[int, str]:
+    import subprocess
+
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return r.returncode, r.stdout
@@ -822,6 +821,8 @@ def cmd_doctor(a) -> int:
 
 
 def cmd_check(a) -> int:
+    import subprocess
+
     script = ROOT / "scripts/check.py"
     if not script.is_file():
         return fail(a, "scripts/check.py not found: not an idstack checkout; run from a clone", EXIT_USAGE)
@@ -1055,26 +1056,21 @@ GROUP_VERBS = {
     *("schedule", "stack", "state", "volume", "workspace"),
 }
 COMMAND_WORD = re.compile(r"[\w.~/+${}-]+")
-# The guard's settings and approvals by name, and the default directories that hold them and its log.
+# The guard's settings and approvals by name, and the default directories that hold them.
 GUARD_FILE = re.compile(r"(?<![\w.-])guard(?:\.json|-allow\.\w+)(?![\w.-])", re.I)
 GUARD_DIR = r"(?:\.config|\.local/state|XDG_(?:CONFIG|STATE)_HOME\}?)/idstack"
-# A literal path to some file below one of them.
-BELOW_GUARD_DIR = re.compile(r"/([\w.+@=-]+(?:/[\w.+@=-]+)*)/?(?=$|[\s'\"`),;:|&<>])")
-# In a script or a substitution: a way from such a file back to the directory or to the guard's own files.
-CLIMBS = re.compile(
-    r"guard|parent|dirname|commonpath|parts\b|\bcd\b|chdir|(?<!\.)\.\.(?!\.)|\$\(|`|\$\{\w+[%/:]|\[:-"
-    r"|split\(\s*['\"]/|(?<!\.)\bsplit\(|path\.split\(",
-    re.I,
+# A literal path to a file in one of them that is not the guard's own.
+OTHER_FILE = re.compile(
+    r"/(?!guard(?:\.json|\.log|-allow\.|-pycache)|/)[\w.+@=/-]*[\w+@=-]/?(?=$|[\s'\"`),;:|&<>])", re.I
 )
-SCRIPT = re.compile(r"[\s'\"`();]")
-# In a script that names the directory itself: a call that can change it.
+# In a script that names the directory itself: a call that can change it, or a mode that opens for writing.
 CHANGES = re.compile(
-    r"\b(?:rm|mv|cp)|shutil|remove|rename|replace|move|copy|link|write|rmdir|mkdir|chmod|system|popen|subprocess"
-    r"|spawn|exec|extract|truncate|touch|dump\(|['\"][rb]?[wax][bt+]*['\"]",
+    r"\b(?:rm|mv|cp|rmtree|rmdir|remove|unlink|rename|replace|move|symlink|link|truncate|touch|mkdir|chmod|chown|system"
+    r"|popen|extractall|copy\w*|write\w*)(?:Sync|_\w+)?\b|(?:[,=]|open\()\s*['\"](?:[wax][bt+]*|r[bt]*\+)['\"]",
     re.I,
 )
 GUARD_READERS = {
-    "for",  # only lists names; classify puts them where the loop variable is used
+    "for",  # only lists names; see variable_names_guard_path
     *("[", "[[", "basename", "bat", "cat", "cd", "diff", "dirname", "du", "echo", "egrep", "fgrep", "file", "gh"),
     "idstack",
     *("git", "glab", "grep", "head", "jq", "less", "ls", "more", "printf", "readlink", "realpath", "rg", "stat"),
@@ -1563,9 +1559,9 @@ AWK_STRING = r'"(?:\\.|[^"\\\n])*"'
 
 
 def awk_code(program: str) -> str:
-    """An awk program without its strings. From the first `/` or `#` on, a quote may belong to a regular
-    expression or a comment, so when one follows, the rest is kept as written."""
-    at = re.match(rf'(?:[^"/#]|{AWK_STRING})*+', program).end()
+    """An awk program without its strings. From the first `#`, or `/` that no digit precedes, a quote may belong
+    to a comment or a regular expression, so what follows is kept as written."""
+    at = re.match(rf'(?:[^"/#]|(?<=\d)/|{AWK_STRING})*+', program).end()
     head, tail = program[:at], program[at:]
     return re.sub(AWK_STRING, '""', head) + tail
 
@@ -1821,7 +1817,8 @@ def has_flag(args: list[str], flags: list[str]) -> bool:
 
 def removes_temp_files(args: list[str]) -> bool:
     """True for rm arguments that only name files below /tmp or /var/tmp, written out, without -r."""
-    files = [a for a in args if not re.fullmatch(r"-[fiv]+|--(?:force|verbose)?", a)]
+    end = args.index("--") if "--" in args else len(args)
+    files = [a for a in args[:end] if not re.fullmatch(r"-[fiv]+|--force|--verbose", a)] + args[end + 1 :]
     path = re.compile(r"/(?:var/)?tmp(?:/(?!\.\.?(?:/|$))[A-Za-z0-9_.+,:=@%-]+)+")
     return bool(files) and all(path.fullmatch(a) for a in files)
 
@@ -1881,86 +1878,45 @@ def match_rules(tool: str, args: list[str], rules: list[dict], remote: Hosts, ba
     return hits
 
 
-def guard_mentions(word: str) -> tuple[list[tuple[str, str]], bool]:
-    """Every (text, rest after the directory) where a word names a directory that holds the guard's files, and
-    whether it names one of the files. The word is read as written, expanded, and normalized."""
+def guard_path(word: str) -> bool:
+    """True when a word names the guard's settings, approvals, log, or bytecode, or a directory that holds them.
+    Another file there (models.json) does not count. The word is read as written, expanded, and normalized."""
+    if GUARD_FILE.search(word):
+        return True
     full = os.path.expanduser(os.path.expandvars(word))
     own = "|".join(re.escape(str(d)) for d in (CONFIG_DIR, STATE_DIR))
     where = re.compile(rf"(?:{GUARD_DIR}|(?<![\w./-])(?:{own}))(?![\w.-])", re.I)
-    texts = {word, full, os.path.normpath(full)}
-    return [(where.sub("", t), t[m.end() :]) for t in texts for m in where.finditer(t)], bool(GUARD_FILE.search(word))
-
-
-def guard_path(word: str) -> bool:
-    """True when a word names the guard's settings, approvals, or log, or a directory that holds them. Another
-    file there (models.json) does not count, unless the word can still lead to the directory or the guard's files."""
-    found, named = guard_mentions(word)
-    if named:
-        return True
-    script = SCRIPT.search(word) is not None
-    for text, rest in found:
-        if rest and not rest.startswith("/"):  # the directory inside a script, or with a glob after its name
-            if CHANGES.search(text) or (script and CLIMBS.search(text)) or (not script and rest[0] in "*?["):
+    for text in {word, full, os.path.normpath(full)}:
+        for rest in (text[m.end() :] for m in where.finditer(text)):
+            if rest[:1] in ("", "/", "*", "?", "["):
+                if not OTHER_FILE.match(rest):  # the directory, or a glob or variable that can stand for a guard file
+                    return True
+            elif CHANGES.search(text):  # the directory, inside a script
                 return True
-            continue
-        below = BELOW_GUARD_DIR.match(rest)
-        if not below:  # the directory, or a glob, variable, or brace that can stand for the guard's files
-            return True
-        parts = below[1].lower().split("/")
-        if {".", ".."} & set(parts) or parts[0].startswith("guard") or "guard".startswith(parts[0]):
-            return True
-        if script and CLIMBS.search(text):
-            return True
     return False
 
 
-def guard_variables(segs: list[dict]) -> dict[str, list[str]]:
-    """Variables that an assignment or a `for` list sets to a path in the guard's directories, with the paths."""
-    names: dict[str, list[str]] = {}
-    for _ in range(3):  # a value can use another variable
-        for seg in segs:
-            pairs = [m.groups() for t in seg["words"] if (m := re.fullmatch(r"([A-Za-z_]\w*)\+?=(\S*)", t))]
-            w = strip_wrappers(seg["words"])
-            if w[:1] == ["for"] and w[2:3] == ["in"]:
-                pairs += [(w[1], t) for t in w[3:]]
-            for name, value in pairs:
-                for text in put_variables([value], names):
-                    if any(guard_mentions(text)) and text not in names.setdefault(name, []):
-                        names[name].append(text)
-                        if len(text) > 4096 or sum(map(len, names.values())) > 3000:
-                            raise GuardParseError("too many paths in variables")
-    return {name: values for name, values in names.items() if values}
+def variable_names_guard_path(segs: list[dict], subs: list[str]) -> bool:
+    """True when an assignment or a `for` list names a guard path and a command on the line is not a plain
+    reader. The variable is not followed, so any such command counts."""
+    lines = [s["words"] for s in segs] + [words for text in subs for words in split_segments(text)]
+    values = [m[1] for words in lines for t in words if (m := re.fullmatch(r"[A-Za-z_]\w*\+?=(\S*)", t))]
+    runs = [w for w in map(strip_wrappers, lines) if w]
+    values += [t for w in runs if w[0] == "for" for t in w[3:]]
+    acts = any(os.path.basename(w[0]) not in GUARD_READERS for w in runs) or any(
+        "$" in t for s in segs for t in s["outs"]
+    )
+    return acts and any(map(guard_path, values))
 
 
-def put_variables(texts: list[str], names: dict[str, list[str]]) -> list[str]:
-    """The texts with each variable replaced by its paths, one copy per path. An expansion that edits the value
-    (`${f%/*}`) becomes the directory above it. Raises GuardParseError when that would take too long to read."""
-    if len(names) > 50:
-        raise GuardParseError("too many variables")
-    for name, values in names.items():
-        use = re.compile(rf"\$(?:{name}(?!\w)|\{{{name}\}}|(\{{[!#]?{name}(?!\w)[^}}]*\}}))")
-        used = [t for t in texts if use.search(t)]
-        size = len(values) * sum(map(len, used)) + sum(t.count("$") for t in used) * sum(map(len, values))
-        if size > 1_000_000:
-            raise GuardParseError("too many paths in variables")
-        texts = [
-            use.sub(lambda m, v=value: v + "/.." if m[1] else v, t)
-            for t in texts
-            for value in (values if use.search(t) else [""])
-        ]
-    return texts
+GUARD_FILES_REASON = "can write to the guard's own settings, approvals, or log; only the operator does this"
 
 
 def writes_guard_files(seg: dict) -> bool:
     """True when a command redirects into the guard's own files, or names them and is not a plain reader."""
     w = strip_wrappers(seg["words"])
-    if any(guard_path(t) for t in seg["outs"]):
-        return True
-    if not w or os.path.basename(w[0]) in GUARD_READERS:
-        return False
-    # a file in the directory, given to a script in another word that can climb from it
-    climbs = any(t in ("-execdir", "-okdir") or (SCRIPT.search(t) and CLIMBS.search(t)) for t in w[1:])
-    return any(guard_path(t) or (climbs and guard_mentions(t)[0]) for t in w[1:])
+    reads = not w or os.path.basename(w[0]) in GUARD_READERS
+    return any(guard_path(t) for t in seg["outs"]) or (not reads and any(guard_path(t) for t in w[1:]))
 
 
 def classify_segment(seg: dict, raw: str, rules: list[dict], tools: set[str], remote: Hosts, depth: int) -> list[dict]:
@@ -1968,8 +1924,7 @@ def classify_segment(seg: dict, raw: str, rules: list[dict], tools: set[str], re
     not read on a command line that names a rule tool."""
     hits = literal_hits(seg, raw, rules, tools, remote, depth)
     if writes_guard_files(seg):
-        reason = "can write to the guard's own settings, approvals, or log; only the operator does this"
-        hits.append(guard_hit("guard", "files", reason, " ".join(seg["words"] + seg["outs"])))
+        hits.append(guard_hit("guard", "files", GUARD_FILES_REASON, " ".join(seg["words"] + seg["outs"])))
     if (
         not hits
         and seg.get("named")
@@ -2082,20 +2037,15 @@ def classify(cmd: str, rules: list[dict], remote: Hosts = (), depth: int = 0, mo
     naming a rule tool) is a hit. `more`: what started this command can change or add to its words."""
     if depth > MAX_DEPTH:
         return [guard_hit("?", "nested", "is nested too deeply for the guard to read", cmd)]
+    more = more or (depth > 0 and "\\" in cmd)  # an escape in a payload can still become a space
     tools = rule_tools(rules, remote)
     try:
         segs, _, subs, comments = scan_script(cmd)
     except GuardParseError:
         return unparsed(cmd, tools)
-    try:
-        if names := guard_variables(segs):
-            segs = [{**s, **{k: put_variables(s[k], names) for k in ("words", "outs", "strings")}} for s in segs]
-            for seg in segs:
-                seg["docs"] = [(t, raw) for body, raw in seg["docs"] for t in put_variables([body], names)]
-            subs = put_variables(subs, names)
-    except GuardParseError:
-        return [guard_hit("?", "unparsed", "puts too many paths to the guard's files in variables to read", cmd)]
     hits: list[dict] = []
+    if variable_names_guard_path(segs, subs):
+        hits.append(guard_hit("guard", "files", GUARD_FILES_REASON, cmd))
     launchers = {t for rule in rules if rule.get("launcher") for t in rule["tools"]}
     # rsync -e names itself. A whole shell word that is a path to idstack (bin/idstack) does not name it,
     # unless a guard verb is also in the text; the same text inside a script or string always does.
@@ -2179,6 +2129,8 @@ def guard_cwd(cwd: str | None = None) -> str:
 
 
 def cmd_hash(cmd: str, cwd: str | None = None) -> str:
+    import hashlib
+
     # Exact text in one directory: any change, even whitespace, or another directory needs a new approval.
     return hashlib.sha256(f"{guard_cwd(cwd)}\0{cmd}".encode()).hexdigest()
 

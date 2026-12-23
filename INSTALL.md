@@ -151,7 +151,8 @@ heredocs, command substitutions, and commands behind a launcher (`xargs`, `eval`
 - a shell call whose payload carries no command;
 - a tool that needs no verb, such as `ansible-playbook`, behind any command the guard does not know.
   `ansible` there needs a module, argument, or inventory flag after it, so `./install.sh ansible docker`
-  passes.
+  passes. `curl ... | bash -s -- ansible` is still held, because the shell reads its commands from input
+  the guard cannot see and the line names a tool.
 
 A comment is read as well, so one that spells out a state-mutating command is held.
 
@@ -206,7 +207,9 @@ same file. An entry written by an earlier version calls the CLI directly and has
 run `guard uninstall --harness codex` and install again to replace it.
 
 The guard creates its state directory with mode `0700` and its log with `0600`, because the log keeps
-the first 500 characters of each held command.
+the first 500 characters of each held command. The hook keeps the CLI's bytecode there too, in
+`guard-pycache`, and uses that directory only when it belongs to you and nobody else can open it. Nothing is
+written into the plugin folder.
 
 Limits:
 
@@ -217,8 +220,10 @@ Limits:
 - `ansible-playbook --check` and `ansible --check` count as safe, although a play can set
   `check_mode: false` on a task and change hosts during a check run.
 - Aliases, scripts, variables, and code passed to an interpreter (`python3 -c`, `awk`) are not read,
-  except for the guard's own files: a path in a variable or a `for` list is followed. A script on
-  standard input is not read even then, so a Python heredoc that writes `guard.json` passes.
+  except for the guard's own files. A script on standard input is not read even then, so a Python
+  heredoc that writes `guard.json` passes. So does code that builds the path to a guard file.
+- When a variable or a `for` list holds a path to the guard's files or directories, every command on the line
+  must be a plain reader: `d=~/.config/idstack; cp "$d/models.json" /tmp/` is held.
 - The `/tmp/` and `/var/tmp/` exception for a remote `rm` goes by the path as written. The guard cannot see
   the remote host, so a symlinked directory below `/tmp/` can lead the `rm` to a file elsewhere.
 - Plain `git push` is not held, to any branch or with `--force`. Protect branches on the forge.

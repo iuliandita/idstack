@@ -11,6 +11,7 @@ Standard library only, and only syntax that every Python 3 accepts.
 
 import json
 import os
+import stat
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,6 +40,38 @@ def guard_mode():
         env = env if env in MODES else "ask"
         mode = max(mode, env, key=MODES.index)
     return mode
+
+
+def bytecode_dir():
+    """A directory for the CLI's bytecode, in the guard's state directory: whoever can write there can replace
+    the guard, so it must belong to this user alone. None when it does not or cannot be made."""
+    base = os.environ.get("IDSTACK_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME", os.path.join(os.path.expanduser("~"), ".local/state")), "idstack"
+    )
+    path = os.path.abspath(os.path.join(base, "guard-pycache"))
+    try:
+        os.makedirs(base, 0o700, exist_ok=True)
+        if not os.path.isdir(path):
+            os.mkdir(path, 0o700)
+        info = os.lstat(path)
+    except OSError:
+        return None
+    private = stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+    return path if private else None
+
+
+def load_code(loader):
+    """The CLI's code. Only this file is cached there; the standard library keeps its own caches, and nothing is
+    written into the checkout."""
+    before, cache = sys.pycache_prefix, bytecode_dir()
+    if cache:
+        sys.pycache_prefix = cache
+    else:
+        sys.dont_write_bytecode = True
+    try:
+        return loader.get_code("idstack_cli")
+    finally:
+        sys.pycache_prefix, sys.dont_write_bytecode = before, True
 
 
 def hold(harness, error):
@@ -77,10 +110,9 @@ def main():
         from importlib.machinery import SourceFileLoader
         from importlib.util import module_from_spec, spec_from_loader
 
-        sys.dont_write_bytecode = True  # leave the checkout as it was
         loader = SourceFileLoader("idstack_cli", CLI)
         cli = module_from_spec(spec_from_loader("idstack_cli", loader))
-        loader.exec_module(cli)
+        exec(load_code(loader), cli.__dict__)
     except Exception as error:
         if guard_mode() == "ask":
             hold(harness_of(argv), error)
