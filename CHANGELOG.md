@@ -6,6 +6,14 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-23
+
+The guard holds fewer harmless commands and costs less per command. It is a major version because what the guard
+protects changed; it stays off by default.
+
+After updating, run the installer again so Codex picks up the shorter skill list, and trust the idstack hook again
+in Codex's `/hooks`.
+
 ### Changed
 
 - Breaking: what the guard holds has changed. Over `ssh`, `rm` without `-r` passes when every file is written out
@@ -386,7 +394,8 @@ playbooks yet.
   Code and Codex CLIs, security scanning, release workflow, issue and PR templates, and Dependabot
   for workflow actions and the pinned CLIs.
 
-[Unreleased]: https://github.com/iuliandita/idstack/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/iuliandita/idstack/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/iuliandita/idstack/compare/v1.2.1...v2.0.0
 [1.2.1]: https://github.com/iuliandita/idstack/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/iuliandita/idstack/compare/v1.1.5...v1.2.0
 [1.1.5]: https://github.com/iuliandita/idstack/compare/v1.1.4...v1.1.5
