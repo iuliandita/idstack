@@ -17,6 +17,10 @@ v0.x was the prerelease phase, where breaking changes were expected.
 - The guard hook is faster. It exits before it loads the CLI while the mode is `off`, imports only what it needs,
   and keeps the CLI's bytecode in `guard-pycache` in the guard's state directory instead of compiling it for every
   command. (#139)
+- `id-mode` skips the full preflight for a question answered from files or with one read-only command against
+  one target. Finding a cause, a further live command, or any write still gets all of it. (#134)
+- The README says how idstack's guard differs from the `guard-rules` hook in mods. (#134)
+- Shipped Claude roles use Opus 5.6 and Sonnet 5.6; pinned 5.5 ids still validate. (#136)
 
 ### Fixed
 
@@ -25,6 +29,7 @@ v0.x was the prerelease phase, where breaking changes were expected.
   `xargs kubectl describe`. (#139)
 - `ansible` as a plain argument, as in `./install.sh ansible docker`, is no longer read as an Ansible call. (#139)
 - A `sed` script that hides an `e` command behind an escaped or bracketed delimiter is now held. (#139)
+- Codex: explicit-only pstack skills stay out of the initial prompt and remain callable by name. (#133)
 
 ## [1.2.1] - 2026-11-29
 
