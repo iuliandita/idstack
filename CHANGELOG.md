@@ -6,6 +6,16 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+### Changed
+
+- `id-mode` skips the full preflight for a question answered from files or with one read-only command against
+  one target. Finding a cause, a further live command, or any write still gets all of it. (#134)
+- The README says how idstack's guard differs from the `guard-rules` hook in mods. (#134)
+
+### Fixed
+
+- Codex: explicit-only pstack skills stay out of the initial prompt and remain callable by name. (#133)
+
 ## [1.2.1] - 2026-11-29
 
 ### Changed
