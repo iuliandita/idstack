@@ -11,6 +11,7 @@ import unittest
 import urllib.error
 from pathlib import Path
 from unittest import mock
+from urllib.request import HTTPRedirectHandler
 
 ROOT = Path(__file__).resolve().parent.parent
 _loader = importlib.machinery.SourceFileLoader("idstack_cli_judge", str(ROOT / "bin/idstack"))
@@ -23,10 +24,14 @@ BELOW = {**ABOVE, "rule": "any-below", "threshold": 0.7}
 
 
 def opener(payload=None, error: Exception | None = None) -> mock.Mock:
-    """Stand-in for the HTTP call: returns payload as the response body, or raises error."""
+    """Stand-in for the opener's open(): returns payload as the response body, or raises error."""
     resp = mock.MagicMock()
     resp.__enter__.return_value.read.return_value = json.dumps(payload).encode()
     return mock.Mock(return_value=resp, side_effect=error)
+
+
+def patch_open(call: mock.Mock):
+    return mock.patch.object(idstack, "jev_opener", return_value=mock.Mock(open=call))
 
 
 def run_main(*argv: str) -> tuple[int, str, str]:
@@ -55,7 +60,7 @@ class JudgeAnswerTest(unittest.TestCase):
 
     def test_non_dict_response_is_an_item_error(self):
         for payload in ([{"answers": {}}], "clear", 1, None):
-            with self.subTest(payload=payload), mock.patch.object(idstack.JEV_OPENER, "open", opener(payload)):
+            with self.subTest(payload=payload), patch_open(opener(payload)):
                 (result,) = idstack.judge_items(ABOVE, [("one", "item")], "dummy", None)
                 self.assertEqual(result["outcome"], "unsettled")
                 self.assertIn("not a JSON object", result["error"])
@@ -67,7 +72,7 @@ class JudgeTransportTest(unittest.TestCase):
             with (
                 self.subTest(url=url),
                 mock.patch.object(idstack, "JEV_URL", url),
-                mock.patch.object(idstack.JEV_OPENER, "open", opener({})) as sent,
+                patch_open(sent := opener({})),
             ):
                 resp, err, _ = idstack.jev_ask(ABOVE, "item", "dummy")
                 self.assertIsNone(resp)
@@ -79,12 +84,10 @@ class JudgeTransportTest(unittest.TestCase):
                 sent.assert_not_called()
 
     def test_redirects_are_not_followed(self):
-        self.assertTrue(any(isinstance(h, idstack.NoRedirect) for h in idstack.JEV_OPENER.handlers))
+        (handler,) = [h for h in idstack.jev_opener().handlers if isinstance(h, HTTPRedirectHandler)]
         for code in (301, 302, 303, 307, 308):
             with self.subTest(code=code):
-                self.assertIsNone(
-                    idstack.NoRedirect().redirect_request(None, None, code, "moved", {}, "http://api.example.com/")
-                )
+                self.assertIsNone(handler.redirect_request(None, None, code, "moved", {}, "http://api.example.com/"))
 
     def test_command_is_redacted_before_it_is_sent(self):
         cases = [
@@ -111,7 +114,7 @@ class JudgeTransportTest(unittest.TestCase):
         for cmd, want in cases:
             with self.subTest(cmd=cmd):
                 self.assertEqual(idstack.redact_command(cmd), want)
-        with mock.patch.object(idstack.JEV_OPENER, "open", opener({"answers": {}})) as sent:
+        with patch_open(sent := opener({"answers": {}})):
             idstack.jev_ask(ABOVE, {"cmd": "API_KEY=abc123 make deploy", "cwd_hint": "/srv/app"}, "dummy")
         wire = sent.call_args.args[0].data.decode()
         self.assertNotIn("abc123", wire)
@@ -141,7 +144,7 @@ class JudgeEvalTest(unittest.TestCase):
                 ("no false negative", [], flagged, 0),
             ]
             for name, args, http, want in cases:
-                with self.subTest(name), mock.patch.object(idstack.JEV_OPENER, "open", http):
+                with self.subTest(name), patch_open(http):
                     code, out, _ = run_main_with_key("judge", "plan-reading", "--eval", "--json", *args)
                     self.assertEqual(code, want, out)
                     doc = json.loads(out)

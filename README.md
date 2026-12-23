@@ -101,8 +101,13 @@ everything else goes to pstack's, unchanged.
   and network changes, and a predicate check for grants), `judge` (one Jev decision point),
   `doctor` (what is installed or missing), `check` (repository checks), `build` (generate the
   Codex and OpenCode files), and `guard`.
-- An opt-in guard that asks (Claude Code) or blocks (Codex, OpenCode) before state-mutating infra
-  commands. Off by default. It is a seatbelt, not a lock: the gates apply with it off.
+- An opt-in guard that asks (Claude Code) or blocks (Codex, OpenCode) before destructive or
+  hard-to-reverse commands. Off by default. It is a seatbelt, not a lock: the gates apply with it off.
+
+The guard is not the `guard-rules` hook from [mods](https://github.com/iuliandita/mods); they
+complement each other. `guard-rules` checks git hygiene and which cluster a change may reach.
+idstack's guard asks about destructive verbs on any target. It passes `kubectl apply`,
+`kubectl patch`, and `helm upgrade`, so keep `modeContext` on in `guard-rules`.
 
 Domain knowledge (how Terraform, Kubernetes, or Prometheus work) stays in separate domain skills.
 idstack holds the process. The design is in [docs/plan.md](docs/plan.md).
