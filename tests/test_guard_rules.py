@@ -209,10 +209,88 @@ class RuleTableTest(unittest.TestCase):
             mock.patch.object(idstack, "CONFIG_DIR", Path("/srv/guard/etc")),
             mock.patch.object(idstack, "STATE_DIR", Path("/srv/guard/state")),
         ):
-            for cmd in ("rm -rf /srv/guard/etc", "touch /srv/guard/state/guard.log", "chmod 600 /srv/guard/etc/x"):
+            for cmd in ("rm -rf /srv/guard/etc", "touch /srv/guard/state/guard.log", "chmod 600 /srv/guard/etc/*"):
                 with self.subTest(cmd):
                     self.assertEqual([h["verb"] for h in idstack.classify(cmd, self.rules)], ["files"])
-            self.assertEqual(idstack.classify("ls /srv/guard/etc; rm -rf /srv/guardian", self.rules), [])
+            for cmd in ("ls /srv/guard/etc; rm -rf /srv/guardian", "chmod 600 /srv/guard/etc/models.json"):
+                with self.subTest(cmd):
+                    self.assertEqual(idstack.classify(cmd, self.rules), [])
+
+    def test_guard_files_and_their_directories(self):
+        home = str(idstack.HOME)
+        held = [
+            "cp x ~/.config/idstack/guard.json",
+            "cp guard.json ~/.config/idstack/",
+            "rm -r ~/.config/idstack",
+            "rm -rf ~/.config/idstack/*",
+            "rm ~/.config/idstack//guard.log",
+            "rm -rf ~/.config/idstack/models.json/..",
+            "rm ~/.config/idstack/$name",
+            "rm ~/.config/idstack/$'\\x67uard.json'",
+            "mv ~/.config/idstack /tmp/x",
+            "ln -sfn /tmp/x ~/.config/idstack",
+            "> ~/.local/state/idstack/guard.log",
+            "echo x | tee ~/.local/state/idstack/guard-allow.lock",
+            f"python3 -c \"open('{home}/.config/idstack/guard.json', 'w').write('x')\"",
+            f"python3 -c \"open('{home}/.config/idstack/' + name, 'w')\"",
+            f"python3 -c \"import shutil; shutil.rmtree('{home}/.config/idstack')\"",
+            f"python3 -c \"import os; open(os.path.join('{home}/.config/idstack', 'guard.log'), 'w')\"",
+            f"python3 -c \"import os; open(os.path.join('{home}/.config/idstack', name), 'a')\"",
+            'for d in .codex ~/.config/idstack; do rm -rf "$d"; done',
+            'for d in ~/.config/idstack; do echo x > "$d/guard.json"; done',
+            'for d in ~/.config/idstack; do echo $(rm -rf "$d"); done',
+            'd=~/.config/idstack; rm -rf "$d"',
+            'd=~/.config/idstack; echo x > "$d/$name"',
+            'd=~/.config/idstack; cp "$d/models.json" /tmp/',  # accepted: the variable is not followed
+            "rm -r ~/.local/state/idstack/guard-pycache",
+        ]
+        passed = [
+            f"python3 -c \"import json; json.load(open('{home}/.config/idstack/models.json'))\"",
+            f"python3 -c \"import os; os.listdir('{home}/.config/idstack')\"",
+            f"python3 -c \"import os; os.readlink('{home}/.config/idstack')\"",
+            "cp guardrails.md ~/.config/idstack/guardrails.md",
+            "mkdir ~/.config/idstack/backup/",
+            'd=~/.config/idstack; ls "$d" 2>/dev/null | wc -l',
+            'for d in .codex .config/idstack; do du -sh "$d" 2>/dev/null; done',
+            "cp ../guard/models.json ~/.config/idstack/models.json",
+            "echo '{}' > ~/.config/idstack/models.json",
+            f"text='{'explains guard.json ' * 500}'; curl -d \"$text\" https://example.com",
+        ]
+        for cmd in held:
+            with self.subTest(cmd):
+                self.assertEqual([h["verb"] for h in idstack.classify(cmd, self.rules)][:1], ["files"])
+        for cmd in passed:
+            with self.subTest(cmd):
+                self.assertEqual(idstack.classify(cmd, self.rules), [])
+
+    def test_remote_rm_of_temp_files(self):
+        passed = ["rm -f /tmp/x.js", "sudo rm -fv -- /tmp/x.js /var/tmp/a/b.txt", 'bash -c "rm /tmp/x.js"']
+        held = [
+            *("rm -rf /tmp/x", "rm --rec /tmp/x", "rm /tmp/x -r", "rm -f /tmp/*", "rm -f /tmp/{a,b}", "rm -f /tmp/$x"),
+            *("rm -f /tmp/$(cat x)", "rm -f /tmp/../etc/x", "rm -f /tmp/", "rm -f /tmp/x /etc/y", "rm -f /tmpx/y"),
+            *("ls | xargs rm -f /tmp/x", "ls | xargs -I F rm /tmp/F", "fd . /etc -x rm -f /tmp/x", "wrap rm /tmp/x"),
+        ]
+        for cmd in passed:
+            with self.subTest(cmd):
+                self.assertEqual(idstack.classify(f"ssh web1 '{cmd}'", self.rules), [])
+        for cmd in held:
+            with self.subTest(cmd):
+                self.assertTrue(idstack.classify(f"ssh web1 '{cmd}'", self.rules))
+        for cmd in ("ls /etc | xargs ssh web1 rm -f /tmp/x", "ls | xargs -I F sh -c 'ssh web1 rm -f /tmp/F'"):
+            with self.subTest(cmd):
+                self.assertTrue(idstack.classify(cmd, self.rules))
+
+    def test_prompt_says_what_matched_and_why(self):
+        cases = [
+            ("kubectl delete ns x", "`kubectl delete` because it deletes, replaces, or drains cluster resources"),
+            ("ansible-playbook site.yml", "`ansible-playbook` because it runs a play without --check"),
+            ("xargs kubectl", "`xargs` because it runs commands the guard cannot read, on a command line that"),
+            ("rm ~/.config/idstack/guard.json", "this command because it can write to the guard's own settings"),
+            ("kubectl get 'x", "this command because it could not be parsed and names an infra tool"),
+        ]
+        for cmd, want in cases:
+            with self.subTest(cmd):
+                self.assertTrue(idstack.held_because(idstack.classify(cmd, self.rules)).startswith(want))
 
     def test_rule_file_shape(self):
         keys = {

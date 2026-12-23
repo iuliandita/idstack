@@ -55,6 +55,15 @@ MUST_HOLD = {
     "launcher: xargs with a value flag": "ls *.yml | xargs -n 1 ansible-playbook",
     "launcher: uv run": "uv run ansible-playbook site.yml",
     "launcher: uv run with a packager verb later on": "uv run ansible-playbook site.yml --tags install",
+    "launcher: ansible behind an unknown wrapper": "somewrapper ansible all -m shell -a 'rm -rf /x'",
+    "launcher: ansible with bundled flags behind a wrapper": "somewrapper ansible all -ba reboot",
+    "launcher: ansible with a long flag behind a wrapper": "somewrapper ansible all --args=reboot",
+    "launcher: ansible with its flags in a variable": "somewrapper ansible all $flags",
+    "launcher: ansible with its flags in braces": "somewrapper ansible all {-m,shell,-a,reboot}",
+    "launcher: ansible behind sudo": "sudo ansible all -a reboot",
+    "launcher: ansible with its flags on standard input": "cat args.txt | xargs somewrapper ansible all",
+    "launcher: ansible-playbook behind direnv": "direnv exec . ansible-playbook site.yml",
+    "launcher: ansible-playbook after a directory named ansible": "direnv exec ansible ansible-playbook site.yml",
     "launcher: aws-vault exec": "aws-vault exec prod -- ansible-playbook site.yml",
     "launcher: aws-vault exec with a verb rule": "aws-vault exec prod -- terraform destroy -auto-approve",
     "launcher: find -exec": "find . -name '*.yaml' -exec kubectl delete -f {} \\;",
@@ -137,7 +146,6 @@ MUST_HOLD = {
     "utility runs a command: scp -S": "scp -S ansible-playbook f h:/tmp/",
     "utility runs a command: wget": f"wget --use-askpass='{DELETE}' https://example.com/x",
     "utility runs a command: bat": f"bat --pager='{DELETE}' notes.txt",
-    "indirect: a read behind xargs still takes unread arguments": "kubectl get pods -o name | xargs kubectl describe",
     "indirect: fd exec flag in a bundle": "fd -HIx ansible-playbook",
     "indirect: fd exec flag joined to its command": f"fd . --exec={DELETE}",
     "indirect: fd batch flag joined to its command": "fd -e yml --exec-batch=ansible-playbook",
@@ -167,9 +175,52 @@ MUST_HOLD = {
     "shell reads stdin through an operand: /proc/self/fd/0": f"echo '{DELETE}' | sudo bash /proc/self/fd/0",
     "shell reads stdin through an operand: source": f"echo '{DELETE}' | source /dev/stdin",
     "shell reads stdin through an operand: dot": f"echo '{DELETE}' | . /dev/stdin",
+    "xargs: a rule hit in its own words": "cat names.txt | xargs kubectl delete",
+    "xargs: flag before the verb may take it as a value": "xargs kubectl --unknown describe",
+    "xargs: named placeholder in the verb position": "xargs --replace=V kubectl V ns prod",
+    "xargs: placeholder in a bundle": "xargs -0IV kubectl V ns prod",
+    "xargs: placeholder equal to the verb": "xargs -I describe kubectl describe ns prod",
+    "xargs: BSD placeholder joined to its flag": "xargs -J% kubectl % ns prod",
+    "xargs: BSD placeholder as shell text": "echo kubectl | xargs -J% sh -c %",
+    "xargs: podman unshare runs the input": "echo kubectl delete ns prod | xargs podman unshare",
+    "xargs: oc rsh runs the input": "cat args.txt | xargs oc rsh web-0",
+    "xargs: runner after an option with a value": "cat args.txt | xargs docker compose --unknown x exec web",
+    "xargs: runner whose target is named like a read": "cat args.txt | xargs docker exec status",
+    "xargs: first word of a longer verb": "xargs terraform state",
+    "xargs: a command to run in the input": "docker ps -q | xargs docker exec box kubectl",
+    "xargs: shell text with a placeholder": "xargs -I{} sh -c 'kubectl get {}'",
+    "xargs: shell text that loops over its arguments": "xargs sh -c 'for v; do kubectl $v ns prod; done' _",
+    "xargs: shell text that reads the shared stdin": f"echo '{DELETE}' | xargs -a names.txt sh -c sh",
+    "xargs: env -S in front of a read": f"xargs env -S'{DELETE}' kubectl describe",
+    "xargs: read through watch": "xargs watch kubectl get",
+    "sed: e after a substitution with a semicolon": f"sed 's/a;b/c/;1e {DELETE}' notes.txt",
+    "sed: e after an address with an escaped slash": f"sed '/\\/d;/e {DELETE} #/p' notes.txt",
+    "sed: delimiter inside brackets": "kubectl get pods | sed 's/[/]x/;s/e #/p/'",
+    "sed: delimiter after a bracket that starts with ]": "kubectl get pods | sed 's/[^]/]x/;s/e #/p/'",
+    "sed: delimiter after a character class": "kubectl get pods | sed 's/[[:alpha:]/]x/;s/e #/p/'",
+    "ssh rm: an escaped space, hex": "ssh h $'rm -f /tmp/x\\x20/etc/passwd'",
+    "ssh rm: an escaped space, octal": "ssh h $'rm -f /tmp/x\\040/etc/passwd'",
+    "ssh rm: an escaped space, unicode": "ssh h $'rm -f /tmp/x\\u0020/etc/passwd'",
+    "ssh rm: an escaped space behind a local shell": "bash -c $'ssh h rm -f /tmp/x\\x20/etc/passwd'",
+    "ssh rm: a relative file after --": "ssh h 'rm -- /tmp/x -f'",
+    "awk: pipe after a division and a quoted pipe": f'awk \'{{ x = $1/2 "|"; print | "{DELETE}" }}\'',
+    "awk: system with a field": "awk '{system(\"kubectl delete \" $1)}'",
+    "awk: pipe after a quoted pipe": f'awk \'{{ print "a|b" | "{DELETE}" }}\'',
+    "awk: pipe after a quote in a regex": f'awk \'/"/ {{ print | "{DELETE}"; x = "" }}\'',
+    "awk: pipe after a quote in a comment": f'awk \'# "\nBEGIN {{ print | "{DELETE}" }}\'',
 }
 
 MUST_PASS = {
+    "xargs: a read with its verb": "kubectl get pods -o name | xargs kubectl describe",
+    "xargs: a read, one at a time": "kubectl get pods -o name | xargs -n1 kubectl describe",
+    "xargs: a read with a placeholder": "kubectl get pods -o name | xargs -I{} kubectl get {} -o yaml",
+    "xargs: a read with a two-word verb": "terraform state list | xargs -n1 terraform state show",
+    "xargs: literal shell text": "ls | xargs -n1 sh -c 'kubectl get ns'",
+    "sed: strip ANSI codes": r"kubectl logs web-0 | sed 's/\x1b\[[0-9;]*m//g'",
+    "sed: semicolon as the delimiter": "kubectl get pods | sed 's;a;b;'",
+    "awk: quoted pipe": "kubectl get pods | awk -F'|' '{print NR\"|\"$1}'",
+    "awk: quoted pipe and a division": "kubectl top pods | awk '{print $1\"|\"$2/1024}'",
+    "awk: quoted pipe after a division": "kubectl top pods | awk '{print $2/1024 \"|\" $1}'",
     "heredoc: prose for a file names a delete": f"cat > body.md <<'EOF'\nThis stops `{DELETE}` early.\nIt's done.\nEOF",
     "heredoc: commit message in a substitution": (
         f"git commit -m \"$(cat <<'EOF'\nfix(guard): hold {DELETE} behind xargs\n\nit's held now\nEOF\n)\""
@@ -192,6 +243,8 @@ MUST_PASS = {
     "commit message naming a destroy": 'git commit -m "docs: explain terraform destroy"',
     "tool name as an argument: ls": "ls ansible",
     "tool name as an argument: cd": "cd infra/ansible && ls",
+    "tool name as an argument: installer": "./install.sh --tool codex ansible docker git",
+    "tool name as an argument: installer with flags": "bash install.sh -i ansible docker --force --dry-run",
     "tool name as an argument: git": "git add ansible && git diff --stat ansible",
     "tool name as an argument: find": "find . -name ansible -type d",
     "tool name as an argument: which": "which ansible ansible-playbook",
@@ -494,6 +547,52 @@ class ShimTest(HookCase):
                 self.assertIsNone(self.run_hook(harness, stdin, entry=SHIM))
         r = subprocess.run([sys.executable, str(SHIM), "guard", "nonsense"], capture_output=True, env=self.env)
         self.assertEqual(r.returncode, 2, "usage errors keep their exit code")
+
+    def test_the_hook_loads_only_what_it_needs(self):
+        stdin = json.dumps(payload("claude", DELETE, str(self.work)))
+        for mode, cli in (("off", False), ("ask", True)):
+            with self.subTest(mode=mode):
+                self.set_mode(mode)
+                r = subprocess.run(
+                    [sys.executable, "-X", "importtime", str(SHIM), "guard", "hook"],
+                    input=stdin,
+                    capture_output=True,
+                    text=True,
+                    env=self.env,
+                )
+                self.assertEqual(bool(r.stdout), cli)
+                self.assertEqual("tomllib" in r.stderr, cli)
+                self.assertNotRegex(r.stderr, r"urllib\.request|concurrent\.futures|subprocess|hashlib")
+
+    def test_bytecode_goes_to_a_private_directory_or_nowhere(self):
+        root = self.tmp / "plugin"
+        for name in ("bin", "hooks", "src"):
+            shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+        cache = self.state / "guard-pycache"
+        stdin = json.dumps(payload("claude", DELETE, str(self.work)))
+        self.set_mode("ask")
+
+        def run() -> list[Path]:
+            out = self.run_hook(
+                "claude", stdin, entry=root / "hooks/guard_hook.py", env={"PYTHONDONTWRITEBYTECODE": ""}
+            )
+            self.assertEqual(decision(out), "ask")
+            self.assertEqual(list(root.rglob("*.pyc")), [], "the plugin folder is left alone")
+            return list(cache.rglob("*.pyc")) if cache.is_dir() else []
+
+        (cached,) = run()
+        self.assertTrue(cached.name.startswith("idstack"), "only the CLI is cached")
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+        shutil.rmtree(cache)
+        cache.mkdir()
+        cache.chmod(0o755)
+        self.assertEqual(run(), [], "a directory others can read into is not used")
+        cache.rmdir()
+        cache.symlink_to(self.work)
+        self.assertEqual(run(), [], "nor is a link")
+        cache.unlink()
+        cache.mkdir(mode=0o500)
+        self.assertEqual(run(), [], "a read-only directory is harmless")
 
     def test_shim_parses_as_old_python(self):
         ast.parse(SHIM.read_text(), feature_version=(3, 7))
