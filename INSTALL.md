@@ -217,8 +217,10 @@ Limits:
 - `ansible-playbook --check` and `ansible --check` count as safe, although a play can set
   `check_mode: false` on a task and change hosts during a check run.
 - Aliases, scripts, variables, and code passed to an interpreter (`python3 -c`, `awk`) are not read,
-  except for the guard's own files: a path in a variable or a `for` list is followed, a script on
-  standard input is not.
+  except for the guard's own files: a path in a variable or a `for` list is followed. A script on
+  standard input is not read even then, so a Python heredoc that writes `guard.json` passes.
+- The `/tmp/` and `/var/tmp/` exception for a remote `rm` goes by the path as written. The guard cannot see
+  the remote host, so a symlinked directory below `/tmp/` can lead the `rm` to a file elsewhere.
 - Plain `git push` is not held, to any branch or with `--force`. Protect branches on the forge.
 - The hooks match the shell tool only (`Bash`). A file-edit tool call is not a shell command, so
   the guard does not see an agent that edits `guard.json` or `guard-allow.json` that way. The rule

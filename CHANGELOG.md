@@ -6,6 +6,25 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: what the guard holds has changed. Over `ssh`, `rm` without `-r` passes when every file is written out
+  below `/tmp/` or `/var/tmp/`. In the guard's own directories only `guard.json`, `guard-allow.*`, `guard.log`, and
+  the directories themselves are protected, so other files there, such as `models.json`, can be written. A guard
+  path in a variable or a `for` list is now followed, and code passed to an interpreter that names one of those
+  directories together with a call that can change it is now held. (#139)
+- The guard's prompt says what matched and why, instead of calling every held command state-mutating. (#139)
+- The guard hook exits before it loads the CLI while the mode is `off`, and loads the network modules only for a
+  Jev call. (#139)
+
+### Fixed
+
+- The guard no longer holds these reads on a command line that names an infra tool: a `sed` substitution with a `;`
+  in it, `awk` with a quoted `|`, and `xargs` with a tool and a verb that runs nothing from the input, such as
+  `xargs kubectl describe`. (#139)
+- `ansible` as a plain argument, as in `./install.sh ansible docker`, is no longer read as an Ansible call. (#139)
+- A `sed` script that hides an `e` command behind an escaped or bracketed delimiter is now held. (#139)
+
 ## [1.2.1] - 2026-11-29
 
 ### Changed
