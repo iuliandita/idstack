@@ -157,14 +157,14 @@ class InstallerTest(unittest.TestCase):
     def test_pstack_codex_policy_same_pin_backfill(self):
         r, env = self.sandbox()
         skills = r / "agents/skills"
-        names = ["poteto-mode", "existing", "linked-agents", "linked-policy", "linked-skill"]
-        (skills / "poteto-mode/SKILL.md").write_text(EXPLICIT_SKILL)
+        names = ["read-only", "poteto-mode", "existing", "linked-agents", "linked-policy", "linked-skill"]
+        (skills / "poteto-mode/SKILL.md").write_bytes(EXPLICIT_SKILL.encode() + b"\xff\n")
         local = ["--source", str(ROOT)]
         policy = skills / "poteto-mode/agents/openai.yaml"
         self.install(env, 0, *local)
         self.assertFalse(policy.parent.exists(), "an external pstack install is left alone")
 
-        for name in ("existing", "linked-agents", "linked-policy", "unowned"):
+        for name in ("existing", "linked-agents", "linked-policy", "read-only", "unowned"):
             (skills / name).mkdir()
             (skills / name / "SKILL.md").write_text(EXPLICIT_SKILL)
         existing = skills / "existing/agents/openai.yaml"
@@ -180,11 +180,17 @@ class InstallerTest(unittest.TestCase):
         linked_policy.parent.mkdir()
         linked_policy.symlink_to(outside / "openai.yaml")
         (skills / ".pstack-install.json").write_text(json.dumps({"commit": PIN, "skills": names}))
+        read_only = skills / "read-only"
+        read_only.chmod(0o500)
+        self.addCleanup(read_only.chmod, 0o700)
 
         dry_run = self.install(env, 0, *local, "--dry-run")
         self.assertTrue(any("add Codex invocation metadata" in command for command in dry_run["commands"]))
         self.assertFalse(policy.exists())
-        self.install(env, 0, *local)
+        result = self.install(env, 0, *local)
+        if not os.access(read_only, os.W_OK):
+            self.assertTrue(any("metadata for read-only" in warning for warning in result["warnings"]))
+            self.assertFalse((read_only / "agents").exists())
         original = policy.stat()
         self.assertTrue(policy.read_text().endswith(CODEX_POLICY))
         self.install(env, 0, *local)
@@ -198,6 +204,27 @@ class InstallerTest(unittest.TestCase):
         self.assertTrue(policy.parent.is_dir(), "the installer did not create this directory")
         self.assertEqual(existing.read_text(), CODEX_POLICY)
         self.assertTrue(linked_policy.is_symlink())
+
+    def test_pstack_manifest_rejects_a_multiline_name_before_install_or_uninstall(self):
+        r, env = self.sandbox()
+        skills = r / "agents/skills"
+        (skills / "poteto-mode/SKILL.md").write_text(EXPLICIT_SKILL)
+        (skills / "unowned").mkdir()
+        (skills / "unowned/SKILL.md").write_text(EXPLICIT_SKILL)
+        manifest = skills / ".pstack-install.json"
+        local = ["--source", str(ROOT)]
+        manifest.write_text(json.dumps({"commit": PIN, "skills": ["poteto-mode"]}))
+        self.install(env, 0, *local)
+        policy = skills / "poteto-mode/agents/openai.yaml"
+        self.assertTrue(policy.is_file())
+
+        manifest.write_text(json.dumps({"commit": PIN, "skills": ["poteto-mode\nunowned"]}))
+        for mode in ([], ["--uninstall"]):
+            with self.subTest(mode=mode):
+                result = self.install(env, 1, *local, *mode)
+                self.assertIn("is not a plain skill folder name", result["errors"][0])
+                self.assertTrue(policy.is_file())
+                self.assertFalse((skills / "unowned/agents").exists())
 
     def test_pstack_copy_failures(self):
         with self.subTest("a manifest name that is not a folder name is refused before any delete"):

@@ -16,11 +16,14 @@ fi
 PSTACK_MIRROR_URL="https://github.com/backnotprop/pstack.git"
 PSTACK_MIRROR_REF="6c75f4e67546c2ddbf9634734c1e3ebbea34861a"
 CURSOR_MARKETPLACE="cursor/plugins"
+NAME_PATTERN='[A-Za-z0-9][A-Za-z0-9._-]*'
 
 AGENTS_SKILLS_DIR="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
 OPENCODE_SKILLS_DIR="${OPENCODE_SKILLS_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills}"
 IDSTACK_CACHE_DIR="${IDSTACK_CACHE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/idstack}"
 PSTACK_MANIFEST="$AGENTS_SKILLS_DIR/.pstack-install.json"
+PSTACK_REF=""
+PSTACK_SKILLS=()
 IDSTACK_MANIFEST="$OPENCODE_SKILLS_DIR/.idstack-install.json"
 IDSTACK_BIN_DIR="${IDSTACK_BIN_DIR:-$HOME/.local/bin}"
 CODEX_AGENTS_DIR="${CODEX_HOME:-$HOME/.codex}/agents"
@@ -182,6 +185,7 @@ jq_op() {
   #   market-values NAME -> every string in that marketplace's entry, one per line
   #   field KEY -> the string value, or empty
   #   lines KEY -> one list item per line
+  #   pstack-manifest PATTERN -> commit, then validated skill names, one per line
   python3 -I -c '
 import json, sys
 op, arg = sys.argv[1], sys.argv[2]
@@ -218,6 +222,18 @@ elif op == "field":
     print((d or {}).get(arg, ""))
 elif op == "lines":
     print("\n".join((d or {}).get(arg, [])))
+elif op == "pstack-manifest":
+    import re
+
+    if not isinstance(d, dict) or not isinstance(d.get("skills"), list):
+        sys.exit("expected a JSON object with a skills list")
+    commit = d.get("commit", "")
+    if not isinstance(commit, str) or not re.fullmatch(r"[A-Za-z0-9]*", commit):
+        sys.exit("invalid commit")
+    for name in d["skills"]:
+        if not isinstance(name, str) or not re.fullmatch(arg, name):
+            sys.exit(f"{name!r} is not a plain skill folder name")
+    print(commit, *d["skills"], sep="\n")
 else:
     sys.exit("unknown op: " + op)
 ' "$1" "${2:-}"
@@ -243,7 +259,7 @@ resolve_source() {
   esac
 }
 
-valid_name() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+valid_name() { [[ $1 =~ ^$NAME_PATTERN$ ]]; }
 
 set_mode() {
   if [[ -n $MODE_FLAG && $MODE_FLAG != "$1" ]]; then
@@ -473,24 +489,29 @@ codex_uninstall() {
 
 # ---------- pstack mirror (Codex and OpenCode) ----------
 
-pstack_installed_ref() {
-  if [[ -f $PSTACK_MANIFEST ]]; then
-    jq_op field commit <"$PSTACK_MANIFEST"
+pstack_read_manifest() {
+  [[ -f $PSTACK_MANIFEST ]] || return 0
+  local contents fields=()
+  if ! contents=$(jq_op pstack-manifest "$NAME_PATTERN" 2>&1 <"$PSTACK_MANIFEST"); then
+    err "$PSTACK_MANIFEST: $contents; fix or delete that file and rerun"
+    return 1
   fi
+  mapfile -t fields <<<"$contents"
+  PSTACK_REF=${fields[0]}
+  PSTACK_SKILLS=("${fields[@]:1}")
 }
 
 pstack_missing() {
   # prints how many skills the pstack manifest lists that are no longer on disk
   local name missing=0
-  while IFS= read -r name; do
-    [[ -n $name && ! -f $AGENTS_SKILLS_DIR/$name/SKILL.md ]] && missing=$((missing + 1))
-  done < <(jq_op lines skills <"$PSTACK_MANIFEST")
+  for name in "${PSTACK_SKILLS[@]}"; do
+    [[ ! -f $AGENTS_SKILLS_DIR/$name/SKILL.md ]] && missing=$((missing + 1))
+  done
   printf '%s\n' "$missing"
 }
 
 pstack_check() {
-  local ref missing
-  ref=$(pstack_installed_ref)
+  local ref=$PSTACK_REF missing
   if [[ -z $ref ]]; then
     if [[ -f $PSTACK_MANIFEST ]]; then
       status "pstack in $AGENTS_SKILLS_DIR" incomplete "the last copy did not finish"
@@ -524,19 +545,16 @@ os.replace(dest + ".tmp", dest)' "$PSTACK_MIRROR_URL" "$1" "$PSTACK_MANIFEST"
 }
 
 pstack_codex_policy() {
-  local mode=$1 root=$2 name names=()
+  local mode=$1 root=$2 output line pending=0
   shift 2
-  for name in "$@"; do
-    valid_name "$name" && names+=("$name")
-  done
-  python3 -I -c '
+  output=$(python3 -I -c '
 import errno, re, sys
 from pathlib import Path
 
 def explicit_only(skill):
     if skill.is_symlink() or not skill.is_file():
         return False
-    with skill.open(encoding="utf-8-sig") as f:
+    with skill.open(encoding="utf-8-sig", errors="replace") as f:
         if f.readline().rstrip() != "---":
             return False
         flag = False
@@ -547,6 +565,39 @@ def explicit_only(skill):
                 flag = True
     return False
 
+def install_policy(skill, agents, yaml):
+    if yaml.exists() or (agents.exists() and not agents.is_dir()) or not explicit_only(skill / "SKILL.md"):
+        return
+    if mode == "dry-run":
+        print("pending")
+        return
+    try:
+        agents.mkdir()
+        content = new_dir_policy
+    except FileExistsError:
+        if agents.is_symlink() or not agents.is_dir():
+            return
+        content = policy
+    try:
+        with yaml.open("xb") as f:
+            f.write(content)
+    except FileExistsError:
+        pass
+
+def uninstall_policy(agents, yaml):
+    if not yaml.is_file():
+        return
+    content = yaml.read_bytes()
+    if content not in (policy, new_dir_policy):
+        return
+    yaml.unlink()
+    if content == new_dir_policy:
+        try:
+            agents.rmdir()
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                raise
+
 mode, root, *names = sys.argv[1:]
 policy = b"# Written by the idstack installer.\npolicy:\n  allow_implicit_invocation: false\n"
 new_dir_policy = b"# The idstack installer created this agents directory.\n" + policy
@@ -554,74 +605,43 @@ for name in names:
     skill = Path(root) / name
     agents = skill / "agents"
     yaml = agents / "openai.yaml"
-    if skill.is_symlink() or agents.is_symlink() or yaml.is_symlink():
-        continue
-    if mode == "uninstall":
-        if not yaml.is_file():
-            continue
-        content = yaml.read_bytes()
-        if content in (policy, new_dir_policy):
-            yaml.unlink()
-            if content == new_dir_policy:
-                try:
-                    agents.rmdir()
-                except OSError as exc:
-                    if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
-                        raise
-        continue
-    if yaml.exists() or (agents.exists() and not agents.is_dir()) or not explicit_only(skill / "SKILL.md"):
-        continue
-    if mode == "dry-run":
-        print(yaml)
-        continue
     try:
-        agents.mkdir()
-        content = new_dir_policy
-    except FileExistsError:
-        if agents.is_symlink() or not agents.is_dir():
+        if skill.is_symlink() or agents.is_symlink() or yaml.is_symlink():
             continue
-        content = policy
-    try:
-        with yaml.open("xb") as f:
-            f.write(content)
-    except FileExistsError:
-        pass
-' "$mode" "$root" "${names[@]}"
+        if mode == "uninstall":
+            uninstall_policy(agents, yaml)
+        else:
+            install_policy(skill, agents, yaml)
+    except OSError as exc:
+        if mode == "uninstall":
+            raise
+        print(f"could not set Codex invocation metadata for {name}: {exc}")
+' "$mode" "$root" "$@")
+  while IFS= read -r line; do
+    case $line in
+      pending) pending=1 ;;
+      "") ;;
+      *) warn "$line" ;;
+    esac
+  done <<<"$output"
+  if ((pending)); then
+    would "add Codex invocation metadata to installed pstack skills that lack it"
+  fi
 }
 
 pstack_policy_uninstall() {
   [[ -f $PSTACK_MANIFEST && ! -L $PSTACK_MANIFEST ]] || return 0
   if still_used_by codex opencode; then return 0; fi
-  local names=()
-  mapfile -t names < <(jq_op lines skills <"$PSTACK_MANIFEST")
-  pstack_codex_policy uninstall "$AGENTS_SKILLS_DIR" "${names[@]}"
+  pstack_codex_policy uninstall "$AGENTS_SKILLS_DIR" "${PSTACK_SKILLS[@]}"
 }
 
 pstack_install() {
   log "pstack for Codex and OpenCode ($AGENTS_SKILLS_DIR)"
-  local ref previous=() name
-  ref=$(pstack_installed_ref)
+  local ref=$PSTACK_REF previous=("${PSTACK_SKILLS[@]}") name
   if [[ -f $PSTACK_MANIFEST ]]; then
-    mapfile -t previous < <(jq_op lines skills <"$PSTACK_MANIFEST")
-    # These names end up in rm -rf, so each has to be one plain folder name.
-    for name in "${previous[@]}"; do
-      if [[ -n $name ]] && ! valid_name "$name"; then
-        err "$PSTACK_MANIFEST lists '$name', which is not a plain skill folder name; fix or delete that file and rerun"
-        FAILED=1
-        return
-      fi
-    done
     if [[ $ref == "$PSTACK_MIRROR_REF" && $(pstack_missing) -eq 0 ]]; then
       if [[ ! -L $PSTACK_MANIFEST ]]; then
-        if [[ $MODE == dry-run ]]; then
-          local pending
-          pending=$(pstack_codex_policy dry-run "$AGENTS_SKILLS_DIR" "${previous[@]}")
-          if [[ -n $pending ]]; then
-            would "add Codex invocation metadata to installed pstack skills that lack it"
-          fi
-        else
-          pstack_codex_policy install "$AGENTS_SKILLS_DIR" "${previous[@]}"
-        fi
+        pstack_codex_policy "$MODE" "$AGENTS_SKILLS_DIR" "${previous[@]}"
       fi
       log "  pstack ${ref:0:7} already installed"
       return
@@ -1064,6 +1084,7 @@ main() {
   done
 
   log "idstack $MODE for: ${HARNESSES[*]} (source: $SOURCE$(is_local_source || printf ' @ %s' "$REF"))"
+  if wants codex || wants opencode; then pstack_read_manifest || exit 1; fi
   case $MODE in
     check)
       wants claude && claude_check
