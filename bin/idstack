@@ -1556,12 +1556,16 @@ def plain_sed(script: str) -> bool:
 
 
 AWK_STRING = r'"(?:\\.|[^"\\\n])*"'
+# A `/` at the very start of a program always opens a regular expression. Without quotes, escapes, brackets, or `#`
+# in it, the next `/` closes it, so the text after it is read like any other.
+AWK_FIRST_REGEX = r'\s*+!?\s*+/[^/"\\\[#\n]*+/'
 
 
 def awk_code(program: str) -> str:
-    """An awk program without its strings. From the first `#`, or `/` that no digit precedes, a quote may belong
-    to a comment or a regular expression, so what follows is kept as written."""
-    at = re.match(rf'(?:[^"/#]|(?<=\d)/|{AWK_STRING})*+', program).end()
+    """An awk program without its strings. From the first `#`, or `/` that no digit precedes and that is not part of
+    a plain leading pattern, a quote may belong to a comment or a regular expression, so what follows is kept as
+    written."""
+    at = re.match(rf'(?:{AWK_FIRST_REGEX})?+(?:[^"/#]|(?<=\d)/|{AWK_STRING})*+', program).end()
     head, tail = program[:at], program[at:]
     return re.sub(AWK_STRING, '""', head) + tail
 

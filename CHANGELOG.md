@@ -6,6 +6,11 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+### Fixed
+
+- The guard no longer holds an awk program that only reads when a plain pattern comes before a quoted `|`, such as
+  `awk '/Running/ {print NR"|"$1}'` (#144).
+
 ## [2.0.0] - 2026-12-23
 
 The guard holds fewer harmless commands and costs less per command. It is a major version because what the guard
