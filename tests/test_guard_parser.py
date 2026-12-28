@@ -208,6 +208,10 @@ MUST_HOLD = {
     "awk: pipe after a quoted pipe": f'awk \'{{ print "a|b" | "{DELETE}" }}\'',
     "awk: pipe after a quote in a regex": f'awk \'/"/ {{ print | "{DELETE}"; x = "" }}\'',
     "awk: pipe after a quote in a comment": f'awk \'# "\nBEGIN {{ print | "{DELETE}" }}\'',
+    "awk: pipe after a pattern": f"awk '/Running/ {{ print | \"{DELETE}\" }}'",
+    "awk: pipe after a pattern and a quoted pipe": f'awk \'/Running/ {{ print NR"|"$1 | "{DELETE}" }}\'',
+    "awk: pipe after a quote in a later regex": f'awk \'/a/ && /"/ {{ print | "{DELETE}"; x = "" }}\'',
+    "awk: pipe after a bracket pattern": f'awk \'/[/"]/ {{ print | "{DELETE}"; x = "" }}\'',
 }
 
 MUST_PASS = {
@@ -219,6 +223,7 @@ MUST_PASS = {
     "sed: strip ANSI codes": r"kubectl logs web-0 | sed 's/\x1b\[[0-9;]*m//g'",
     "sed: semicolon as the delimiter": "kubectl get pods | sed 's;a;b;'",
     "awk: quoted pipe": "kubectl get pods | awk -F'|' '{print NR\"|\"$1}'",
+    "awk: quoted pipe after a pattern": "kubectl get pods | awk '/Running/ {print NR\"|\"$1}'",
     "awk: quoted pipe and a division": "kubectl top pods | awk '{print $1\"|\"$2/1024}'",
     "awk: quoted pipe after a division": "kubectl top pods | awk '{print $2/1024 \"|\" $1}'",
     "heredoc: prose for a file names a delete": f"cat > body.md <<'EOF'\nThis stops `{DELETE}` early.\nIt's done.\nEOF",
