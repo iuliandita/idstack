@@ -6,6 +6,10 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-28
+
+Codex users: trust the idstack hook again in `/hooks` after updating.
+
 ### Fixed
 
 - The guard no longer holds an awk program that only reads when a plain pattern comes before a quoted `|`, such as
@@ -399,7 +403,8 @@ playbooks yet.
   Code and Codex CLIs, security scanning, release workflow, issue and PR templates, and Dependabot
   for workflow actions and the pinned CLIs.
 
-[Unreleased]: https://github.com/iuliandita/idstack/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/iuliandita/idstack/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/iuliandita/idstack/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/iuliandita/idstack/compare/v1.2.1...v2.0.0
 [1.2.1]: https://github.com/iuliandita/idstack/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/iuliandita/idstack/compare/v1.1.5...v1.2.0
