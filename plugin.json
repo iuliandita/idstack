@@ -1,6 +1,6 @@
 {
   "name": "idstack",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Infra, DevOps, and SRE playbooks for coding agents, layered on pstack",
   "author": {
     "name": "iuliandita",
