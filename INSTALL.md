@@ -172,6 +172,13 @@ leave those to the harness permission flow and to per-environment guards. The gu
   `zfs` and `zpool destroy`, `lvremove`, `docker rm`, package removal, and `systemctl` and reboot
   as before. `rm` passes without `-r` when every file is written out below `/tmp/` or `/var/tmp/`, with no
   `..`, glob, or variable. `rsync --delete` is held when its target is a remote host;
+- commands that delete a whole database: `dropdb`, `mysqladmin drop`, `DROP DATABASE` or `DROP SCHEMA` given
+  to `psql`, `mysql`, or `mariadb` (as an argument, a heredoc, or through `echo`), `prisma migrate reset`, and
+  `prisma db push --force-reset`, also in a container, a pod, or through `npx` and similar. They pass when the
+  database is on this machine (no host, `localhost`, a socket, a local container), or when its name has a part
+  such as `test`, `tmp`, `scratch`, `sandbox`, `ci`, or `e2e` (`shop_test`). Prisma usually takes the address
+  from a file the guard does not read, so it is held unless `DATABASE_URL` is on the line or the command names
+  `.env.test`. These are held on a trusted host too;
 - a shell command that can write to the guard's own files: it redirects into `guard.json`,
   `guard-allow.*`, or `guard.log`, or names one of them or the directory that holds them in a command
   other than a plain reader such as `cat`, `jq`, or `grep`. Other files in that directory, such as
@@ -226,6 +233,9 @@ Limits:
   must be a plain reader: `d=~/.config/idstack; cp "$d/models.json" /tmp/` is held.
 - The `/tmp/` and `/var/tmp/` exception for a remote `rm` goes by the path as written. The guard cannot see
   the remote host, so a symlinked directory below `/tmp/` can lead the `rm` to a file elsewhere.
+- For database resets, a local address is taken as a local database, so a tunnel on `localhost` or a
+  `PGHOST` set outside the command passes. SQL files (`psql -f`), `DROP TABLE`, `TRUNCATE`, MongoDB, Redis, SQLite,
+  and framework tasks such as `rails db:drop` or `artisan migrate:fresh` are not held.
 - Plain `git push` is not held, to any branch or with `--force`. Protect branches on the forge.
 - The hooks match the shell tool only (`Bash`). A file-edit tool call is not a shell command, so
   the guard does not see an agent that edits `guard.json` or `guard-allow.json` that way. The rule

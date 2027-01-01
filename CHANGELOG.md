@@ -6,6 +6,10 @@ v0.x was the prerelease phase, where breaking changes were expected.
 
 ## [Unreleased]
 
+### Added
+
+- The guard holds commands that delete a whole database: `dropdb`, `mysqladmin drop`, `DROP DATABASE` and `DROP SCHEMA` through `psql`, `mysql`, or `mariadb`, `prisma migrate reset`, and `prisma db push --force-reset`. A local database, or one named as a test database, passes (#150).
+
 ## [2.0.1] - 2026-12-28
 
 Codex users: trust the idstack hook again in `/hooks` after updating.

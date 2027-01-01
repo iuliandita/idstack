@@ -280,6 +280,75 @@ class RuleTableTest(unittest.TestCase):
             with self.subTest(cmd):
                 self.assertTrue(idstack.classify(cmd, self.rules))
 
+    def test_database_resets(self):
+        held = [
+            "dropdb -h db.example.com shop",
+            "dropdb --host=db.example.com shop",
+            "ssh web1 dropdb shop",
+            "ssh web1 'sudo -u postgres dropdb shop'",
+            "kubectl exec -n shop pg-0 -- dropdb shop",
+            "kubectl exec -n shop pg-0 -- psql -c 'DROP DATABASE shop'",
+            "kubectl exec pg-0 -- bash -c 'psql -c \"DROP DATABASE shop\"'",
+            "docker -H ssh://web1 exec db dropdb shop",
+            "docker --context prod exec db dropdb shop",
+            "psql -h db.example.com -c 'DROP DATABASE shop'",
+            "psql \"$DATABASE_URL\" -c 'DROP DATABASE shop'",
+            "psql postgres://u:p@db.example.com:5432/postgres -c 'drop database if exists shop'",
+            "psql 'host=db.example.com dbname=postgres' -c 'DROP DATABASE shop'",
+            "PGHOST=db.example.com psql -c 'DROP DATABASE shop'",
+            "export PGHOST=db.example.com; psql -c 'DROP DATABASE shop'",
+            "mysql -h db.example.com -e 'DROP DATABASE `shop`'",
+            "mysqladmin -h db.example.com -f drop shop",
+            "echo 'DROP DATABASE shop;' | psql -h db.example.com",
+            "psql -h db.example.com <<'EOF'\nDROP SCHEMA public CASCADE;\nEOF",
+            "psql -h db.example.com shop -c 'DROP SCHEMA public CASCADE'",
+            "psql -h db.example.com -c 'DROP DATABASE latest'",
+            "prisma migrate reset --force",
+            "npx prisma migrate reset",
+            "pnpm exec prisma db push --force-reset",
+            "npx prisma@6 migrate reset --force",
+            "DATABASE_URL=postgres://u:p@db.example.com/shop npx prisma migrate reset --force",
+            "psql -h db.example.com -c 'DROP DATABASE shop_test; DROP DATABASE shop'",
+            "ssh web1 \"psql -c 'DROP DATABASE shop'\"",
+            "kubectl exec -i pg-0 -- psql <<'EOF'\nDROP DATABASE shop;\nEOF",
+        ]
+        passed = [
+            "dropdb shop",
+            "dropdb --if-exists -h localhost shop",
+            "dropdb -h 127.0.0.1 -p 5433 shop",
+            "dropdb -h /var/run/postgresql shop",
+            "dropdb -h db.example.com shop_test",
+            "dropdb --help",
+            "docker exec db dropdb -U postgres shop",
+            "docker compose exec -T db psql -U postgres -c 'DROP DATABASE shop'",
+            "psql -c 'DROP DATABASE shop'",
+            "psql -h db.example.com -c 'SELECT 1'",
+            "psql -h db.example.com -c 'DROP TABLE old_rows'",
+            "psql -h db.example.com -c 'DROP DATABASE ci_42'",
+            "psql postgres://localhost:5432/postgres -c 'DROP DATABASE shop'",
+            "psql -h db.example.com shop -c \"select * from pg_stat_activity\" | awk '{print $1}'",
+            "kubectl exec pg-0 -- psql -c 'select 1'",
+            "prisma migrate deploy",
+            "npx prisma db push",
+            "npx prisma migrate dev",
+            "npx prisma migrate reset --help",
+            "DATABASE_URL=postgres://localhost/shop npx prisma migrate reset --force",
+            "DATABASE_URL=postgres://db.example.com/shop_test npx prisma db push --force-reset",
+            "dotenv -e .env.test -- npx prisma migrate reset --force",
+            "grep -rn 'DROP DATABASE' migrations",
+            "git commit -m 'explain dropdb and prisma migrate reset'",
+            "echo 'run dropdb shop'",
+            "gh pr create --title 'hold psql DROP DATABASE' --body 'prisma migrate reset'",
+            "ssh web1 \"psql -c 'DROP DATABASE shop_test'\"",
+            "cat > notes.md <<'EOF'\npsql -h db.example.com -c 'DROP DATABASE shop'\nEOF",
+        ]
+        for cmd in held:
+            with self.subTest(cmd):
+                self.assertTrue(idstack.classify(cmd, self.rules))
+        for cmd in passed:
+            with self.subTest(cmd):
+                self.assertEqual(idstack.classify(cmd, self.rules), [])
+
     def test_prompt_says_what_matched_and_why(self):
         cases = [
             ("kubectl delete ns x", "`kubectl delete` because it deletes, replaces, or drains cluster resources"),
@@ -313,6 +382,7 @@ TRUSTED = [
     ("pipe into ssh", "echo 'rm -rf /x' | ssh devbox", True, False),
     ("rsync delete to the host", "rsync -a --delete src/ devbox:/srv/", True, False),
     ("other host", "ssh prod 'rm -rf /srv/x'", True, True),
+    ("database reset on a trusted host", "ssh devbox dropdb shop", True, True),
     ("trusted host first, other second", "ssh devbox ssh prod rm -rf x", True, True),
     ("other host first, trusted second", "ssh prod ssh devbox rm -rf x", True, True),
     ("rsync delete to another host", "rsync -a --delete src/ prod:/srv/", True, True),
